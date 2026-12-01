@@ -4,7 +4,6 @@ import com.pedropathing.math.Vector2D;
 import com.pedropathing.revhub.drivetrains.CoaxialPodConfig;
 import com.pedropathing.revhub.drivetrains.SwervePod;
 import com.pedropathing.utils.Angle;
-import com.pedropathing.utils.Utils;
 import com.qualcomm.hardware.digitalchickenlabs.OctoQuad;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -12,14 +11,15 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import org.firstinspires.ftc.teamcode.SwerveCode.SwerveDriveV2;
+import org.firstinspires.ftc.teamcode.SwerveCode.TwoZoneSwerveDrive;
 
 import java.util.HashMap;
 import java.util.Map;
 
 /**
  * ThroughBoreCoaxialPod is an implementation of `SwervePod` for Pedro Pathing
- * that reads REV Through-Bore encoders connected to REV Hub motor encoder ports (DcMotor)
- * instead of AnalogInput.
+ * that reads REV Through-Bore encoders (OctoQuad or motor ports) and steers using
+ * TwoZoneSwerveDrive's overshoot-proof Two-Zone Approach controller.
  */
 public class ThroughBoreCoaxialPod implements SwervePod {
 
@@ -35,8 +35,9 @@ public class ThroughBoreCoaxialPod implements SwervePod {
     private final CoaxialPodConfig config;
     private int zeroOffsetTicks = 0;
 
+    private final TwoZoneSwerveDrive.SteerController steerController = new TwoZoneSwerveDrive.SteerController();
     private double lastDrivePower = 0;
-    private double lastTurnPower = 0;
+    private double lastTurnPower = Double.NaN;
     private boolean pwmEnabled = true;
 
     public ThroughBoreCoaxialPod(HardwareMap hardwareMap, CoaxialPodConfig config) {
@@ -90,6 +91,8 @@ public class ThroughBoreCoaxialPod implements SwervePod {
             ((PwmControl) this.turnServo).setPwmDisable();
         }
         pwmEnabled = false;
+        lastTurnPower = Double.NaN;
+        steerController.reset();
     }
 
     @Override
@@ -137,6 +140,7 @@ public class ThroughBoreCoaxialPod implements SwervePod {
 
     public void resetEncoder() {
         this.zeroOffsetTicks = this.turnEncoder.getPosition();
+        steerController.reset();
     }
 
     @Override
@@ -162,8 +166,9 @@ public class ThroughBoreCoaxialPod implements SwervePod {
         double signedRad = (mag == Math.PI) ? -Math.PI : mag * dir;
         double errorRad = signedRad;
 
-        // Minimize rotation: flip + invert drive if > 90 deg
-        if (Math.abs(errorRad) > (Math.PI / 2.0)) {
+        // Minimize rotation with 85/95-deg hysteresis: flip + invert drive if > threshold
+        boolean flipped = steerController.shouldFlip(errorRad);
+        if (flipped) {
             desiredRad = Angle.normalize(desiredRad + Math.PI);
             drivePower = -drivePower;
 
@@ -173,34 +178,29 @@ public class ThroughBoreCoaxialPod implements SwervePod {
             errorRad = signedRad;
         }
 
-        double turnPower;
-        if (Math.abs(errorRad) < (2.0 * Math.PI / 180.0)) {
-            turnPower = Utils.clamp(config.turnController.get().calculate(0, errorRad), -1.0, 1.0);
-        } else {
-            turnPower = Utils.clamp(
-                    config.turnController.get().calculate(
-                            Angle.turnDirection(actualRad, desiredRad), errorRad
-                    ),
-                    -1.0,
-                    1.0
-            );
-        }
-
         enablePwm();
 
-        double servoCachingThreshold = config.servoCachingThreshold.get();
         double motorCachingThreshold = config.motorCachingThreshold.get();
 
         if (ignoreAngleChanges) {
-            lastTurnPower = 0;
-            turnServo.setPower(0);
-        } else if (Math.abs(turnPower - lastTurnPower) > servoCachingThreshold || (turnPower == 0 && lastTurnPower != 0)) {
-            lastTurnPower = turnPower;
-            turnServo.setPower(turnPower);
+            steerController.reset();
+            if (Double.isNaN(lastTurnPower) || lastTurnPower != 0) {
+                lastTurnPower = 0;
+                turnServo.setPower(0);
+            }
+        } else {
+            // turnServo already applies config.servoDirection (FORWARD) to match hardware CW+
+            double turnPower = steerController.calculate(errorRad, flipped, false);
+            if (Double.isNaN(lastTurnPower)
+                    || (turnPower == 0 && lastTurnPower != 0)
+                    || Math.abs(turnPower - lastTurnPower) >= TwoZoneSwerveDrive.SERVO_CACHE_THRESHOLD) {
+                lastTurnPower = turnPower;
+                turnServo.setPower(turnPower);
+            }
         }
 
-        // Cosine scaling: scale drive power by wheel alignment to prevent scrubbing/darting while steering
-        double scaledDrivePower = drivePower * Math.cos(errorRad);
+        // Cosine scaling: clamp >= 0 so 90-95 deg flip hysteresis never drives the motor backwards
+        double scaledDrivePower = drivePower * Math.max(0.0, Math.cos(errorRad));
 
         if (Math.abs(scaledDrivePower - lastDrivePower) > motorCachingThreshold || (scaledDrivePower == 0 && lastDrivePower != 0)) {
             lastDrivePower = scaledDrivePower;
@@ -220,7 +220,11 @@ public class ThroughBoreCoaxialPod implements SwervePod {
         if (rotations < 0) {
             rotations += 1.0;
         }
-        return rotations * (2.0 * Math.PI);
+        double rad = rotations * (2.0 * Math.PI);
+        if (SwerveDriveV2.ENCODER_REVERSED) {
+            rad = (rad == 0.0) ? 0.0 : (2.0 * Math.PI) - rad;
+        }
+        return rad;
     }
 
     public double getOffsetAngleRad() {

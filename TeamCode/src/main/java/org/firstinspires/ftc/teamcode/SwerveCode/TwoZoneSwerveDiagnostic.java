@@ -14,7 +14,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  *   X Button                   Steer all pods to -90 deg
  *   Y Button                   Steer all pods to 180 deg
  *   A Button                   Re-zero all pod encoders (works in INIT and PLAY)
- *   B Button                   Toggle SERVO_REVERSED live
+ *   Back + B                   Toggle SERVO_REVERSED live (held Back prevents bumps)
  *   Right / Left Trigger       Manual steering jog CW / CCW
  *   Right Stick Up / Down      Adjust CREEP_POWER (±0.01)
  *   Right Stick Left / Right   Adjust SLOW_ZONE_DEG (±2 deg)
@@ -38,7 +38,7 @@ public class TwoZoneSwerveDiagnostic extends OpMode {
         telemetry.addLine("Two-Zone Swerve Diagnostic ready.");
         telemetry.addLine("LB=0° RB=+90° X=-90° Y=180° | A=Zero Encoders (INIT & PLAY)");
         telemetry.addLine("R-Stick ↑↓: CREEP_POWER (±0.01) | R-Stick ←→: SLOW_ZONE_DEG (±2°)");
-        telemetry.addLine("D-pad: Drive Motors | Triggers: Manual Servo Jog | B: SERVO_REVERSED");
+        telemetry.addLine("D-pad: Drive Motors | Triggers: Manual Servo Jog | Back+B: SERVO_REVERSED");
         telemetry.update();
     }
 
@@ -62,7 +62,7 @@ public class TwoZoneSwerveDiagnostic extends OpMode {
     public void loop() {
         boolean bPressed = gamepad1.b && !lastB;
         lastB = gamepad1.b;
-        if (bPressed) {
+        if (gamepad1.back && bPressed) {
             SwerveDriveV2.SERVO_REVERSED = !SwerveDriveV2.SERVO_REVERSED;
         }
 
@@ -70,14 +70,14 @@ public class TwoZoneSwerveDiagnostic extends OpMode {
             swerve.resetEncoders();
         }
 
-        // Live Two-Zone tuning via Right Stick flicks (>80% prevents accidental bumps)
-        boolean rsUp    = gamepad1.right_stick_y < -0.8;
-        boolean rsDown  = gamepad1.right_stick_y >  0.8;
-        boolean rsRight = gamepad1.right_stick_x >  0.8;
-        boolean rsLeft  = gamepad1.right_stick_x < -0.8;
+        // Live Two-Zone tuning via Right Stick flicks (>80% with axis lock prevents diagonal bumps)
+        boolean rsUp    = gamepad1.right_stick_y < -0.8 && Math.abs(gamepad1.right_stick_x) < 0.4;
+        boolean rsDown  = gamepad1.right_stick_y >  0.8 && Math.abs(gamepad1.right_stick_x) < 0.4;
+        boolean rsRight = gamepad1.right_stick_x >  0.8 && Math.abs(gamepad1.right_stick_y) < 0.4;
+        boolean rsLeft  = gamepad1.right_stick_x < -0.8 && Math.abs(gamepad1.right_stick_y) < 0.4;
 
         if (rsUp && !lastRSUp) {
-            TwoZoneSwerveDrive.CREEP_POWER = Math.min(0.40,
+            TwoZoneSwerveDrive.CREEP_POWER = Math.min(TwoZoneSwerveDrive.APPROACH_POWER,
                     Math.round((TwoZoneSwerveDrive.CREEP_POWER + 0.01) * 100.0) / 100.0);
         }
         if (rsDown && !lastRSDown) {
@@ -137,7 +137,7 @@ public class TwoZoneSwerveDiagnostic extends OpMode {
 
         // 3. Telemetry
         telemetry.addLine("=== TWO-ZONE DIAGNOSTIC ===");
-        telemetry.addData("SERVO_REVERSED (B)", SwerveDriveV2.SERVO_REVERSED);
+        telemetry.addData("SERVO_REVERSED (Back+B)", SwerveDriveV2.SERVO_REVERSED);
         telemetry.addData("R-Stick ↑↓ Creep | ←→ Zone", "Creep:%.2f Approach:%.2f Fast:%.2f Zone:%.0f° Tol:%.1f°",
                 TwoZoneSwerveDrive.CREEP_POWER, TwoZoneSwerveDrive.APPROACH_POWER,
                 TwoZoneSwerveDrive.FAST_TURN_POWER, TwoZoneSwerveDrive.SLOW_ZONE_DEG,

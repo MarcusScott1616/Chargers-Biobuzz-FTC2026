@@ -82,16 +82,16 @@ public class SwerveDriveV2 {
     public static double YELLOW_OFFSET_DEG = 0.0;
 
     /** Global override to invert ALL encoders (XORed with per-pod flags below). */
-    public static boolean ENCODER_REVERSED = false;
+    public static boolean ENCODER_REVERSED = true;
 
     /** Per-pod encoder direction: set true if ticks DECREASE when spun clockwise (+ angle). */
-    public static boolean RED_ENCODER_REVERSED    = true;
+    public static boolean RED_ENCODER_REVERSED    = false;
     public static boolean BLUE_ENCODER_REVERSED   = false;
     public static boolean GREEN_ENCODER_REVERSED  = false;
     public static boolean YELLOW_ENCODER_REVERSED = false;
 
     /** Set to true if turning power needs to be flipped for all steering servos. */
-    public static boolean SERVO_REVERSED = true;
+    public static boolean SERVO_REVERSED = false;
 
     // ==================== OctoQuad Configuration ====================
     // Set USE_OCTOQUAD to true once you have the OctoQuad wired and configured.

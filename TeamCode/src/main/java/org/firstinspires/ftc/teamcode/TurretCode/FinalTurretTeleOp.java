@@ -4,7 +4,7 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.util.ElapsedTime;
-import org.firstinspires.ftc.teamcode.SwerveCode.SwerveDriveV2;
+import org.firstinspires.ftc.teamcode.SwerveCode.TwoZoneSwerveDrive;
 
 /*
  * Final TeleOp - Integrated Swerve Drive, Vision Targeting, Pinpoint Odometry Fallback, and Intake.
@@ -89,7 +89,7 @@ public class FinalTurretTeleOp extends OpMode {
     private static final String DEFAULT_ALLIANCE = "blue";
     private static final float STICK_DEADZONE = 0.05f;
 
-    private final SwerveDriveV2 swerveDrive = new SwerveDriveV2();
+    private final TwoZoneSwerveDrive swerveDrive = new TwoZoneSwerveDrive();
     private final Turret nectar = Turret.nectar();
     private final Turret pollen = Turret.pollen();
     private final TurretAutoLogic feeder = new TurretAutoLogic();

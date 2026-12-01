@@ -1,8 +1,9 @@
 //
 // SwerveSim: a laptop simulator for the swerve drive. NOT part of the robot app.
 //
-// It compiles the REAL SwerveDriveV2.java from TeamCode together with fake FTC hardware
-// classes (in SwerveSim/src/main/java), then draws what the code tells the robot to do.
+// It compiles the REAL SwerveDriveV2.java and TwoZoneSwerveDrive.java from TeamCode
+// together with fake FTC hardware classes (in SwerveSim/src/main/java), then draws
+// what the code tells the robot to do.
 //
 // Run it:  Gradle panel -> SwerveSim -> Tasks -> application -> run
 //     or:  ./gradlew :SwerveSim:run
@@ -16,6 +17,7 @@ def teamCodeGenerated = layout.buildDirectory.dir("generated/teamcode")
 tasks.register('syncTeamCode', Copy) {
     from('../TeamCode/src/main/java') {
         include 'org/firstinspires/ftc/teamcode/SwerveCode/SwerveDriveV2.java'
+        include 'org/firstinspires/ftc/teamcode/SwerveCode/TwoZoneSwerveDrive.java'
     }
     into teamCodeGenerated
 }

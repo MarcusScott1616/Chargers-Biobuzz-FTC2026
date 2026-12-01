@@ -1,6 +1,7 @@
 
 package org.firstinspires.ftc.teamcode.SwerveCode;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -28,6 +29,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
  * Telemetry displays raw encoder ticks, angles, servo powers, and heading.
  */
 @TeleOp(name = "Swerve Diagnostic")
+@Disabled
 public class SwerveDiagnostic extends OpMode {
 
     private static final double TEST_POWER = 0.4; // test power for drive motors

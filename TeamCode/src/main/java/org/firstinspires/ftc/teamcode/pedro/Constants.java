@@ -32,6 +32,8 @@ public class Constants {
     public static double yOffset = 4; //Odometry pods.
     // Distance from Center point in mm. To the Front would be positive for Y offset.
 
+    // Note: ThroughBoreCoaxialPod now steers using TwoZoneSwerveDrive's Two-Zone Approach controller
+    // (turnController PID below is kept only to satisfy CoaxialPodConfig).
     public static CoaxialPodConfig yellowPod = new CoaxialPodConfig(
             c -> {
                 c.name.set("yellow");
@@ -41,7 +43,7 @@ public class Constants {
                 c.turnController.set(Controller.pid(0.3, 0, 0.005)
                         .plus(Controller.proportionalFeedforward(0)));
                 c.driveDirection.set(DcMotorSimple.Direction.FORWARD);
-                c.servoDirection.set(CRServo.Direction.REVERSE);
+                c.servoDirection.set(CRServo.Direction.FORWARD);
 
                 c.angleOffsetRad.set(Math.toRadians(0));
                 c.podOffset.set(Vector2D.cartesian(-8.75, -8.25)); // Back-Right (-x, -y in Pedro frame)
@@ -57,8 +59,7 @@ public class Constants {
                 c.turnController.set(Controller.pid(0.3, 0, 0.012)
                         .plus(Controller.proportionalFeedforward(0)));
                 c.driveDirection.set(DcMotorSimple.Direction.FORWARD);
-                c.servoDirection.set(CRServo.Direction.REVERSE);
-                c.encoderReversed.set(true); // Red ticks decrease when spun CW (increases CCW)
+                c.servoDirection.set(CRServo.Direction.FORWARD);
 
                 c.angleOffsetRad.set(Math.toRadians(0));
                 c.podOffset.set(Vector2D.cartesian(8.75, 8.25)); // Front-Left (+x, +y in Pedro frame)
@@ -74,7 +75,7 @@ public class Constants {
                 c.turnController.set(Controller.pid(0.3, 0, 0.005)
                         .plus(Controller.proportionalFeedforward(0)));
                 c.driveDirection.set(DcMotorSimple.Direction.FORWARD);
-                c.servoDirection.set(CRServo.Direction.REVERSE);
+                c.servoDirection.set(CRServo.Direction.FORWARD);
 
                 c.angleOffsetRad.set(Math.toRadians(0));
                 c.podOffset.set(Vector2D.cartesian(8.75, -8.25)); // Front-Right (+x, -y in Pedro frame)
@@ -90,7 +91,7 @@ public class Constants {
                 c.turnController.set(Controller.pid(0.3, 0, 0.0086)
                         .plus(Controller.proportionalFeedforward(0)));
                 c.driveDirection.set(DcMotorSimple.Direction.FORWARD);
-                c.servoDirection.set(CRServo.Direction.REVERSE);
+                c.servoDirection.set(CRServo.Direction.FORWARD);
 
                 c.angleOffsetRad.set(Math.toRadians(0));
                 c.podOffset.set(Vector2D.cartesian(-8.75, 8.25)); // Back-Left (-x, +y in Pedro frame)

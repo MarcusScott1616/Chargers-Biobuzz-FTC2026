@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.SwerveCode;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
@@ -32,6 +33,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  *   This makes the robot nearly impossible to push. Press X again (or move a stick) to unlock.
  */
 @TeleOp(name = "Swerve Xbox TeleOp", group = "Swerve")
+@Disabled
 public class SwerveXboxTeleOp extends OpMode {
 
     private final SwerveDriveV2 swerveDrive = new SwerveDriveV2();

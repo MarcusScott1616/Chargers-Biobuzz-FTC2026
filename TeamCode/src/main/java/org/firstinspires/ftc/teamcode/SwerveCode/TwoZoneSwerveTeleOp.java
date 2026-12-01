@@ -8,10 +8,12 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  * (overshoot-proof Two-Zone Approach controller without PID/kD).
  *
  * GAMEPAD 1:
- *   Left Stick     Field-centric strafe (X/Y)
- *   Right Stick X  Rotate robot
- *   Back / Guide   Reset field-centric yaw
- *   Start          Re-zero pod steering encoders
+ *   Left Stick       Field-centric strafe (X/Y)
+ *   Right Stick X    Rotate robot
+ *   D-Pad Up / Down  Set match speed to 100% / 60% (starts at 80%)
+ *   D-Pad Left/Right Adjust match speed by -5% / +5%
+ *   Back / Guide     Reset field-centric yaw
+ *   Start            Re-zero pod steering encoders
  */
 @TeleOp(name = "Two-Zone Swerve TeleOp", group = "Two-Zone")
 public class TwoZoneSwerveTeleOp extends OpMode {
@@ -21,7 +23,8 @@ public class TwoZoneSwerveTeleOp extends OpMode {
     @Override
     public void init() {
         swerveDrive.init(hardwareMap);
-        telemetry.addLine("Two-Zone Swerve TeleOp Ready");
+        telemetry.addLine("Two-Zone Swerve TeleOp Ready (Start Speed: 80%)");
+        telemetry.addLine("D-Pad: Up=100% Down=60% Left=-5% Right=+5%");
         telemetry.addLine("Back/Guide: Reset Field-Centric Yaw | Start: Re-zero Encoders");
         telemetry.addData("Encoder Source", swerveDrive.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports");
         telemetry.addData("IMU Source", swerveDrive.isUsingPinpoint() ? "Pinpoint IMU" : "REV Hub IMU");
@@ -33,6 +36,8 @@ public class TwoZoneSwerveTeleOp extends OpMode {
         swerveDrive.enablePwm();
         swerveDrive.resetEncoders();
         swerveDrive.resetYaw();
+        swerveDrive.resetMatchSpeed(
+                gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right);
     }
 
     @Override
@@ -44,12 +49,17 @@ public class TwoZoneSwerveTeleOp extends OpMode {
             swerveDrive.resetEncoders();
         }
 
+        swerveDrive.updateSpeedFromDpad(
+                gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right);
+
         float strafeX = gamepad1.left_stick_x;
         float strafeY = -gamepad1.left_stick_y; // FTC forward stick is negative
         float rotate  = gamepad1.right_stick_x;
 
         swerveDrive.move(strafeX, strafeY, rotate);
 
+        telemetry.addData("Speed", "%d%% (D-Pad: ↑100%% ↓60%% ←-5%% →+5%%)",
+                swerveDrive.getSpeedPercent());
         telemetry.addData("Heading", "%.1f° (IMU: %s)",
                 Math.toDegrees(swerveDrive.getHeadingRad()),
                 swerveDrive.isUsingPinpoint() ? "Pinpoint" : "REV Hub");

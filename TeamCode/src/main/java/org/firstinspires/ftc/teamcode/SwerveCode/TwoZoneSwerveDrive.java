@@ -37,7 +37,7 @@ public class TwoZoneSwerveDrive {
     // ==================== Two-Zone Steering Settings ====================
 
     /** Servo power when far from target (|error| >= SLOW_ZONE_DEG). */
-    public static double FAST_TURN_POWER = 0.45;
+    public static double FAST_TURN_POWER = 0.55;
 
     /** Angle (degrees) from target where pods switch from fast turn into the gentle approach ramp. */
     public static double SLOW_ZONE_DEG = 25.0;
@@ -46,7 +46,7 @@ public class TwoZoneSwerveDrive {
     public static double APPROACH_POWER = 0.22;
 
     /** Gentle minimum creep power right outside STEER_TOLERANCE_DEG so pods land cleanly without overshoot. */
-    public static double CREEP_POWER = 0.08;
+    public static double CREEP_POWER = 0.13;
 
     /** Stop steering once within this angle (degrees) of target. */
     public static double STEER_TOLERANCE_DEG = 2.5;
@@ -59,7 +59,76 @@ public class TwoZoneSwerveDrive {
     private static final double FLIP_EXIT_RAD  = Math.toRadians(85.0);
 
     /** Minimum change in servo power before sending a new PWM write (0 is always sent immediately). */
-    private static final double SERVO_CACHE_THRESHOLD = 0.002;
+    public static final double SERVO_CACHE_THRESHOLD = 0.002;
+
+    /**
+     * Stateful Two-Zone Approach steering controller shared by TeleOp (TwoZoneSwerveDrive)
+     * and Pedro Pathing Autonomous (ThroughBoreCoaxialPod).
+     */
+    public static class SteerController {
+        private boolean lastFlipped = false;
+        private boolean steerSettled = false;
+
+        /** Clears flip hysteresis and settled state. */
+        public void reset() {
+            lastFlipped = false;
+            steerSettled = false;
+        }
+
+        /** True when the pod has settled within STEER_TOLERANCE_DEG and is holding at 0 power. */
+        public boolean isSettled() {
+            return steerSettled;
+        }
+
+        /** Applies 90-degree flip optimization with 85/95-degree hysteresis. */
+        public boolean shouldFlip(double errorRad) {
+            double threshold = lastFlipped ? FLIP_EXIT_RAD : FLIP_ENTER_RAD;
+            return Math.abs(errorRad) > threshold;
+        }
+
+        /**
+         * Computes Two-Zone Approach steering power in [-1.0, 1.0] for a signed error.
+         *
+         * @param errorRad      signed shortest angular error (after any 180-deg flip)
+         * @param flipped       whether the pod is currently flipped 180 deg
+         * @param reverseOutput true to negate output (when CRServo direction is FORWARD in software)
+         */
+        public double calculate(double errorRad, boolean flipped, boolean reverseOutput) {
+            if (flipped != lastFlipped) {
+                steerSettled = false;
+            }
+            lastFlipped = flipped;
+
+            double absDeg = Math.abs(Math.toDegrees(errorRad));
+            double wakeDeg = Math.max(STEER_WAKE_DEG, STEER_TOLERANCE_DEG * 1.8);
+
+            if (steerSettled) {
+                if (absDeg <= wakeDeg) {
+                    return 0.0;
+                }
+                steerSettled = false;
+            }
+            if (absDeg <= STEER_TOLERANCE_DEG) {
+                steerSettled = true;
+                return 0.0;
+            }
+
+            double mag;
+            if (absDeg >= SLOW_ZONE_DEG) {
+                mag = FAST_TURN_POWER;
+            } else {
+                double span = Math.max(1.0, SLOW_ZONE_DEG - STEER_TOLERANCE_DEG);
+                double t = (absDeg - STEER_TOLERANCE_DEG) / span; // 0 at tolerance -> 1 at SLOW_ZONE_DEG
+                mag = CREEP_POWER + t * (APPROACH_POWER - CREEP_POWER);
+            }
+
+            double turnPower = Math.signum(errorRad) * Math.max(0.0, Math.min(1.0, mag));
+            if (reverseOutput) {
+                turnPower = -turnPower;
+            }
+            return Math.max(-1.0, Math.min(1.0, turnPower));
+        }
+    }
 
     // ==================== Module Class ====================
 
@@ -74,9 +143,8 @@ public class TwoZoneSwerveDrive {
         public boolean encoderReversed;
         private int zeroOffsetTicks = 0;
 
+        private final SteerController steerController = new SteerController();
         private double targetAngle = 0;
-        private boolean lastFlipped = false;
-        private boolean steerSettled = false;
         private double currentErrorDeg = 0;
         private double currentServoPower = 0;
         private double lastSentServoPower = Double.NaN;
@@ -103,8 +171,7 @@ public class TwoZoneSwerveDrive {
         /** Resets this pod's encoder to 0 and clears steering state. */
         public void resetEncoder() {
             zeroOffsetTicks = encoderSource.getPosition();
-            lastFlipped = false;
-            steerSettled = false;
+            steerController.reset();
             targetAngle = 0;
             currentErrorDeg = 0;
         }
@@ -137,51 +204,18 @@ public class TwoZoneSwerveDrive {
         public double getMotorPower()      { return currentMotorPower; }
         public String getActiveZone() {
             if (!pwmEnabled) return "LIMP";
-            if (steerSettled) return "SETTLED";
+            if (steerController.isSettled()) return "SETTLED";
             return Math.abs(currentErrorDeg) >= SLOW_ZONE_DEG ? "FAST" : "APPROACH";
         }
 
         /** Two-Zone Approach steering power calculation (overshoot-proof, no kD). */
         private double calculateTwoZonePower(double errorRad, boolean flipped) {
             currentErrorDeg = Math.toDegrees(errorRad);
-            if (flipped != lastFlipped) {
-                steerSettled = false;
-            }
-            lastFlipped = flipped;
-
-            double absDeg = Math.abs(currentErrorDeg);
-            double wakeDeg = Math.max(STEER_WAKE_DEG, STEER_TOLERANCE_DEG * 1.8);
-
-            if (steerSettled) {
-                if (absDeg <= wakeDeg) {
-                    return 0.0;
-                }
-                steerSettled = false;
-            }
-            if (absDeg <= STEER_TOLERANCE_DEG) {
-                steerSettled = true;
-                return 0.0;
-            }
-
-            double mag;
-            if (absDeg >= SLOW_ZONE_DEG) {
-                mag = FAST_TURN_POWER;
-            } else {
-                double span = Math.max(1.0, SLOW_ZONE_DEG - STEER_TOLERANCE_DEG);
-                double t = (absDeg - STEER_TOLERANCE_DEG) / span; // 0 at tolerance -> 1 at SLOW_ZONE_DEG
-                mag = CREEP_POWER + t * (APPROACH_POWER - CREEP_POWER);
-            }
-
-            double turnPower = Math.signum(errorRad) * Math.max(0.0, Math.min(1.0, mag));
-            if (SwerveDriveV2.SERVO_REVERSED) {
-                turnPower = -turnPower;
-            }
-            return Math.max(-1.0, Math.min(1.0, turnPower));
+            return steerController.calculate(errorRad, flipped, SwerveDriveV2.SERVO_REVERSED);
         }
 
         private boolean shouldFlip(double errorRad) {
-            double threshold = lastFlipped ? FLIP_EXIT_RAD : FLIP_ENTER_RAD;
-            return Math.abs(errorRad) > threshold;
+            return steerController.shouldFlip(errorRad);
         }
 
         private void sendServoPower(double power) {
@@ -255,8 +289,7 @@ public class TwoZoneSwerveDrive {
             lastSentServoPower = Double.NaN;
             currentServoPower = 0;
             currentErrorDeg = 0;
-            lastFlipped = false;
-            steerSettled = false;
+            steerController.reset();
         }
 
         /** Enables PWM output so steering servo can receive power commands. */
@@ -275,8 +308,7 @@ public class TwoZoneSwerveDrive {
                 servo.setPower(0);
                 lastSentServoPower = 0;
             }
-            lastFlipped = false;
-            steerSettled = false;
+            steerController.reset();
             currentServoPower = 0;
             currentErrorDeg = 0;
         }
@@ -292,6 +324,15 @@ public class TwoZoneSwerveDrive {
         }
     }
 
+    // ==================== Match Speed Control Constants ====================
+
+    public static final int DEFAULT_SPEED_PERCENT = 80;
+    public static final int HIGH_SPEED_PERCENT    = 100;
+    public static final int LOW_SPEED_PERCENT     = 60;
+    public static final int SPEED_STEP_PERCENT    = 5;
+    public static final int MIN_SPEED_PERCENT     = 10;
+    public static final int MAX_SPEED_PERCENT     = 100;
+
     // ==================== Drivetrain State ====================
 
     private Module[] modules;
@@ -299,6 +340,11 @@ public class TwoZoneSwerveDrive {
     private GoBildaPinpointDriver pinpoint;
     private double yawOffsetRad = 0.0;
     private boolean usingOctoQuad = false;
+    private int speedPercent = MAX_SPEED_PERCENT;
+    private boolean lastDpadUp = false;
+    private boolean lastDpadDown = false;
+    private boolean lastDpadLeft = false;
+    private boolean lastDpadRight = false;
 
     public void init(HardwareMap hMap) {
         try {
@@ -416,6 +462,55 @@ public class TwoZoneSwerveDrive {
     public boolean isUsingOctoQuad()          { return usingOctoQuad; }
     public Module[] getModules()              { return modules; }
 
+    /** Resets match speed to 80% and snapshots initial D-Pad button states. */
+    public void resetMatchSpeed(boolean dpadUp, boolean dpadDown, boolean dpadLeft, boolean dpadRight) {
+        setSpeedPercent(DEFAULT_SPEED_PERCENT);
+        lastDpadUp = dpadUp;
+        lastDpadDown = dpadDown;
+        lastDpadLeft = dpadLeft;
+        lastDpadRight = dpadRight;
+    }
+
+    /** Sets the drivetrain speed limit as a percentage in [MIN_SPEED_PERCENT, MAX_SPEED_PERCENT]. */
+    public void setSpeedPercent(int percent) {
+        speedPercent = Math.max(MIN_SPEED_PERCENT, Math.min(MAX_SPEED_PERCENT, percent));
+    }
+
+    public int getSpeedPercent() {
+        return speedPercent;
+    }
+
+    public double getSpeedScale() {
+        return speedPercent / 100.0;
+    }
+
+    /**
+     * Edge-triggered D-Pad speed adjustment:
+     * Up = 100%, Down = 60%, Left = -5%, Right = +5%.
+     */
+    public int updateSpeedFromDpad(boolean dpadUp, boolean dpadDown, boolean dpadLeft, boolean dpadRight) {
+        boolean upPressed    = dpadUp && !lastDpadUp;
+        boolean downPressed  = dpadDown && !lastDpadDown;
+        boolean leftPressed  = dpadLeft && !lastDpadLeft;
+        boolean rightPressed = dpadRight && !lastDpadRight;
+
+        lastDpadUp = dpadUp;
+        lastDpadDown = dpadDown;
+        lastDpadLeft = dpadLeft;
+        lastDpadRight = dpadRight;
+
+        if (upPressed) {
+            setSpeedPercent(HIGH_SPEED_PERCENT);
+        } else if (downPressed) {
+            setSpeedPercent(LOW_SPEED_PERCENT);
+        } else if (leftPressed && !rightPressed) {
+            setSpeedPercent(speedPercent - SPEED_STEP_PERCENT);
+        } else if (rightPressed && !leftPressed) {
+            setSpeedPercent(speedPercent + SPEED_STEP_PERCENT);
+        }
+        return speedPercent;
+    }
+
     private double readPinpointYawSafe() {
         if (pinpoint == null) return Double.NaN;
         try {
@@ -471,28 +566,27 @@ public class TwoZoneSwerveDrive {
         }
     }
 
-    /** Field-centric drive. */
+    /** Field-centric drive using the current speed setting. */
     public void move(float strafeX, float strafeY, float rotate) {
-        if (modules == null) return;
-
-        double cleanX = Math.abs(strafeX) < SwerveDriveV2.DEADZONE ? 0 : strafeX;
-        double cleanY = Math.abs(strafeY) < SwerveDriveV2.DEADZONE ? 0 : strafeY;
-        double cleanRotate = Math.abs(rotate) < SwerveDriveV2.DEADZONE ? 0 : rotate;
-
-        if (cleanX == 0 && cleanY == 0 && cleanRotate == 0) {
-            stop();
-            return;
-        }
-
-        double yaw = getHeadingRad();
-        double driveX = cleanX * Math.cos(-yaw) - cleanY * Math.sin(-yaw);
-        double driveY = cleanX * Math.sin(-yaw) + cleanY * Math.cos(-yaw);
-
-        driveWithRobotVector(driveX, driveY, cleanRotate);
+        move(strafeX, strafeY, rotate, getSpeedScale());
     }
 
-    /** Robot-centric drive. */
+    /** Field-centric drive with an explicit speed scale in [0, 1]. */
+    public void move(float strafeX, float strafeY, float rotate, double speedScale) {
+        moveInternal(strafeX, strafeY, rotate, speedScale, true);
+    }
+
+    /** Robot-centric drive using the current speed setting. */
     public void moveRobotCentric(float strafeX, float strafeY, float rotate) {
+        moveRobotCentric(strafeX, strafeY, rotate, getSpeedScale());
+    }
+
+    /** Robot-centric drive with an explicit speed scale in [0, 1]. */
+    public void moveRobotCentric(float strafeX, float strafeY, float rotate, double speedScale) {
+        moveInternal(strafeX, strafeY, rotate, speedScale, false);
+    }
+
+    private void moveInternal(float strafeX, float strafeY, float rotate, double speedScale, boolean fieldCentric) {
         if (modules == null) return;
 
         double cleanX = Math.abs(strafeX) < SwerveDriveV2.DEADZONE ? 0 : strafeX;
@@ -504,12 +598,21 @@ public class TwoZoneSwerveDrive {
             return;
         }
 
-        driveWithRobotVector(cleanX, cleanY, cleanRotate);
+        double driveX = cleanX;
+        double driveY = cleanY;
+        if (fieldCentric) {
+            double yaw = getHeadingRad();
+            driveX = cleanX * Math.cos(-yaw) - cleanY * Math.sin(-yaw);
+            driveY = cleanX * Math.sin(-yaw) + cleanY * Math.cos(-yaw);
+        }
+
+        driveWithRobotVector(driveX, driveY, cleanRotate, speedScale);
     }
 
-    private void driveWithRobotVector(double driveX, double driveY, double cleanRotate) {
+    private void driveWithRobotVector(double driveX, double driveY, double cleanRotate, double speedScale) {
         enablePwm();
 
+        double clampedScale = Math.max(0.0, Math.min(1.0, speedScale));
         double halfDiagonal = Math.hypot(WheelbaseLength, WheelbaseWidth) / 2.0;
         double[] power = new double[modules.length];
         double[] angle = new double[modules.length];
@@ -525,7 +628,7 @@ public class TwoZoneSwerveDrive {
         }
 
         for (int i = 0; i < modules.length; i++) {
-            modules[i].update(angle[i], power[i] / maxPower);
+            modules[i].update(angle[i], (power[i] / maxPower) * clampedScale);
         }
     }
 }

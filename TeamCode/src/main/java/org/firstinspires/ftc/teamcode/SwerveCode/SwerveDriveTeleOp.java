@@ -1,9 +1,11 @@
 package org.firstinspires.ftc.teamcode.SwerveCode;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
 @TeleOp(name = "Swerve Drive TeleOp")
+@Disabled
 public class SwerveDriveTeleOp extends OpMode {
 
     SwerveDriveV2 swerveDrive = new SwerveDriveV2();

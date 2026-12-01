@@ -31,10 +31,10 @@ public class Physics {
     public static double SERVO_RANGE_DEG = 360;
 
     /**
-     * Real pod gearing turns the pod opposite to raw positive servo shaft power (+power -> -angle),
-     * matching SwerveDriveV2.SERVO_REVERSED = true and Constants.java CRServo.Direction.REVERSE.
+     * Real pod steering increases pod angle clockwise (+power -> +angle),
+     * matching SwerveDriveV2.SERVO_REVERSED = false and Constants.java CRServo.Direction.FORWARD.
      */
-    public static final boolean PHYSICAL_STEER_INVERTED = true;
+    public static final boolean PHYSICAL_STEER_INVERTED = false;
 
     /** How fast a wheel drives at motor power 1.0, in inches per second. */
     public static final double MAX_WHEEL_SPEED = 60;
@@ -54,6 +54,7 @@ public class Physics {
         public final DcMotor encoder;
 
         public double currentAngleRad = 0;   // where the wheel physically IS
+        public double targetAngleRad = 0;    // where the steering controller told the wheel to point
         public double vx, vy;               // how this wheel is pushing (inches/sec, robot frame)
 
         Module(String name, Color color, double x, double y, CRServo servo, DcMotor motor, DcMotor encoder) {
@@ -64,8 +65,8 @@ public class Physics {
         /** Angle the wheel is pointing right now (radians). */
         public double angle() { return currentAngleRad; }
 
-        /** Angle SwerveDriveV2 asked for (radians). */
-        public double commandedAngle() { return currentAngleRad; }
+        /** Angle the active steering controller asked for (radians). */
+        public double commandedAngle() { return targetAngleRad; }
 
         /** Motor power, flipped if the motor is set to REVERSE. */
         public double wheelPower() {
@@ -111,6 +112,7 @@ public class Physics {
         if (modules != null) {
             for (Module m : modules) {
                 m.currentAngleRad = 0;
+                m.targetAngleRad = 0;
                 m.encoder.setCurrentPosition(0);
             }
         }
@@ -136,8 +138,8 @@ public class Physics {
             double gearRatio = SwerveDriveV2.STEER_GEAR_RATIO;
             int ticks = (int) Math.round(
                     (m.currentAngleRad / (2.0 * Math.PI)) * SwerveDriveV2.ENCODER_TICKS_PER_REV * gearRatio);
-            if ("red".equals(m.name)) {
-                ticks = -ticks; // Match real robot: Red encoder ticks decrease when spun CW
+            if (SwerveDriveV2.ENCODER_REVERSED) {
+                ticks = -ticks; // Real encoders count CCW+, so CW (+angle) decreases raw ticks
             }
             m.encoder.setCurrentPosition(ticks);
 
