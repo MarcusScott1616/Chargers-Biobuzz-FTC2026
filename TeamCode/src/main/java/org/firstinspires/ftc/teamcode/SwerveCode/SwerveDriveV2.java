@@ -1,6 +1,8 @@
 package org.firstinspires.ftc.teamcode.SwerveCode;
 
 import com.qualcomm.hardware.digitalchickenlabs.OctoQuad;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -8,6 +10,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import java.util.List;
 
 /*
  * SwerveDriveV2 - field-centric coaxial swerve drive with continuous rotation servos
@@ -30,23 +33,38 @@ public class SwerveDriveV2 {
      */
 
     /** Distance between front and back wheels, and between left and right wheels (inches). */
-    public double WheelbaseLength = 17;
-    public double WheelbaseWidth = 17;
+    public double WheelbaseLength = 17.5; // front-to-back length
+    public double WheelbaseWidth = 16.5;  // left-to-right width
 
     /** Stick inputs smaller than this are treated as zero. */
     public static double DEADZONE = 0.05;
 
-    /** PID Gains for Pod Steering. */
-    public static double kP = 0.45;
+    /** PID Gains for Pod Steering (tuned for real CRServos + Lynx bulk caching). */
+    public static double kP = 0.28;
     public static double kI = 0.0;
-    public static double kD = 0.005;
+    public static double kD = 0.008;
+    /** Optional per-pod kD override for Red pod (< 0 uses global kD). */
+    public static double RED_kD = 0.024;
     public static double MAX_INTEGRAL = 0.2;
 
-    /** Minimum servo power to overcome static friction. Applied whenever error is above STEER_TOLERANCE. */
-    public static double kStatic = 0.06;
+    /** Minimum servo power to overcome static friction (disabled = 0.0). */
+    public static double kStatic = 0.0;
 
-    /** Angular tolerance (radians) within which steering is considered "on target" (~2 degrees). */
-    public static double STEER_TOLERANCE = Math.toRadians(2.0);
+    /** Angular tolerance (radians) to stop steering once aligned (~2.5 degrees). */
+    public static double STEER_TOLERANCE = Math.toRadians(2.5);
+
+    /** Hysteresis wake-up angle: once settled inside STEER_TOLERANCE, servos stay off until error exceeds this (~5 degrees). */
+    public static double STEER_WAKE_TOLERANCE = Math.toRadians(5.0);
+
+    /** Hysteresis thresholds around 90 deg so pods don't chatter reversing drive & steer direction. */
+    private static final double FLIP_ENTER_RAD = Math.toRadians(95.0);
+    private static final double FLIP_EXIT_RAD  = Math.toRadians(85.0);
+
+    /** Minimum change in servo power before sending a new PWM write (0 is always sent immediately). */
+    private static final double SERVO_CACHE_THRESHOLD = 0.002;
+
+    /** Low-pass EMA factor for derivative filtering. */
+    private static final double DERIVATIVE_FILTER_ALPHA = 0.50;
 
     /** When true, CRServos are powered down (0 power) when joysticks are idle to prevent jitter and heating. */
     public static boolean RELAX_SERVOS_WHEN_IDLE = true;
@@ -54,8 +72,8 @@ public class SwerveDriveV2 {
     /** REV Through-Bore Encoder ticks per revolution in 4x quadrature decoding. */
     public static final double ENCODER_TICKS_PER_REV = 8192.0;
 
-    /** Gear ratio between pod rotation and encoder shaft (pod_rotations / encoder_rotations). 1.0 if 1:1. */
-    public static double STEER_GEAR_RATIO = 1.0;
+    /** Gear ratio between pod rotation and encoder shaft (16T servo shaft to 48T pod = 3.0). */
+    public static double STEER_GEAR_RATIO = 48.0 / 16.0;
 
     /** Zero-angle offsets (in degrees) for each module when pointing straight forward (0 rad). */
     public static double RED_OFFSET_DEG = 0.0;
@@ -63,20 +81,19 @@ public class SwerveDriveV2 {
     public static double GREEN_OFFSET_DEG = 0.0;
     public static double YELLOW_OFFSET_DEG = 0.0;
 
-    /** Set to true if an encoder's ticks decrease when the pod turns to the right (+ angle). */
-    public static boolean ENCODER_REVERSED = false;
+    /** Global override to invert ALL encoders (XORed with per-pod flags below). */
+    public static boolean ENCODER_REVERSED = true;
+
+    /** Per-pod encoder direction: set true if ticks DECREASE when spun clockwise (+ angle). */
+    public static boolean RED_ENCODER_REVERSED    = false;
+    public static boolean BLUE_ENCODER_REVERSED   = false;
+    public static boolean GREEN_ENCODER_REVERSED  = false;
+    public static boolean YELLOW_ENCODER_REVERSED = false;
 
     /** Set to true if turning power needs to be flipped for all steering servos. */
-    public static boolean SERVO_REVERSED = true;
+    public static boolean SERVO_REVERSED = false;
 
     // ==================== OctoQuad Configuration ====================
-    // Set USE_OCTOQUAD to true once you have the OctoQuad wired and configured.
-    // When false, encoders are read from Control Hub motor encoder ports (the current setup).
-    // When true, encoders are read from the OctoQuad I2C board.
-
-    /** Set to true to read steering encoders from an OctoQuad instead of motor encoder ports. */
-    public static boolean USE_OCTOQUAD = false;
-
     /** Hardware name of the OctoQuad in the robot configuration (I2C device). */
     public static String OCTOQUAD_NAME = "octoquad";
 
@@ -85,25 +102,15 @@ public class SwerveDriveV2 {
     public static int BLUE_ENCODER_CHANNEL = 1;
     public static int GREEN_ENCODER_CHANNEL = 2;
     public static int YELLOW_ENCODER_CHANNEL = 3;
+    public static int NECTAR_ENCODER_CHANNEL = 4;
+    public static int POLLEN_ENCODER_CHANNEL = 5;
 
     // ==================== Encoder Abstraction ====================
 
-    /** Interface for reading steering encoder ticks, regardless of source (motor port or OctoQuad). */
+    /** Interface for reading steering encoder ticks from the OctoQuad. */
     public interface SteeringEncoder {
         /** Returns the current raw tick count. */
         int getPosition();
-    }
-
-    /** Reads encoder ticks from a Control Hub / Expansion Hub motor encoder port. */
-    public static class MotorPortEncoder implements SteeringEncoder {
-        private final DcMotor motor;
-        public MotorPortEncoder(DcMotor motor) {
-            this.motor = motor;
-            motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        }
-        @Override public int getPosition() { return motor.getCurrentPosition(); }
-        /** Exposes the underlying DcMotor for SwerveSim physics. */
-        public DcMotor getMotor() { return motor; }
     }
 
     /** Reads encoder ticks from a single channel on an OctoQuad I2C encoder board. */
@@ -114,7 +121,25 @@ public class SwerveDriveV2 {
             this.octoquad = octoquad;
             this.channel = channel;
         }
-        @Override public int getPosition() { return octoquad.readSinglePosition(channel); }
+        @Override public int getPosition() { return octoquad.readSinglePosition_Caching(channel); }
+    }
+
+    /** Looks up the OctoQuad I2C board and enables AUTO caching mode. */
+    public static OctoQuad initOctoQuad(HardwareMap hMap) {
+        OctoQuad octoquad = hMap.get(OctoQuad.class, OCTOQUAD_NAME);
+        octoquad.setCachingMode(OctoQuad.CachingMode.AUTO);
+        return octoquad;
+    }
+
+    /** Creates the 4 OctoQuad encoders in module order: {red, blue, green, yellow}. */
+    public static SteeringEncoder[] createOctoQuadEncoders(HardwareMap hMap) {
+        OctoQuad octoquad = initOctoQuad(hMap);
+        return new SteeringEncoder[]{
+                new OctoQuadEncoder(octoquad, RED_ENCODER_CHANNEL),
+                new OctoQuadEncoder(octoquad, BLUE_ENCODER_CHANNEL),
+                new OctoQuadEncoder(octoquad, GREEN_ENCODER_CHANNEL),
+                new OctoQuadEncoder(octoquad, YELLOW_ENCODER_CHANNEL)
+        };
     }
 
     /** One corner of the drivetrain: a steering CRServo, a drive motor, and a steering encoder. */
@@ -130,10 +155,16 @@ public class SwerveDriveV2 {
 
         private double targetAngle = 0;
         private double lastError = 0;
+        private double filteredDerivative = 0;
         private double integral = 0;
         private long lastTimeNs = 0;
+        private boolean lastFlipped = false;
+        private boolean steerSettled = false;
+        private double currentErrorDeg = 0;
         private double currentServoPower = 0;
+        private double lastSentServoPower = Double.NaN;
         private double currentMotorPower = 0;
+        private boolean pwmEnabled = true;
 
         public Module(String name, CRServo servo, DcMotor motor, SteeringEncoder encoderSource,
                       double x, double y, double offsetRad, boolean encoderReversed) {
@@ -157,8 +188,12 @@ public class SwerveDriveV2 {
             zeroOffsetTicks = encoderSource.getPosition();
             integral = 0;
             lastError = 0;
+            filteredDerivative = 0;
+            lastFlipped = false;
+            steerSettled = false;
             lastTimeNs = 0;  // forces PID to use default dt on next call
             targetAngle = 0;
+            currentErrorDeg = 0;
         }
 
         /** Reads raw angle in radians [0, 2*PI) from the encoder ticks. */
@@ -191,12 +226,114 @@ public class SwerveDriveV2 {
             return Math.toDegrees(targetAngle);
         }
 
+        public double getErrorDeg() {
+            return currentErrorDeg;
+        }
+
         public double getServoPower() {
             return currentServoPower;
         }
 
         public double getMotorPower() {
             return currentMotorPower;
+        }
+
+        private double getEffectiveKd() {
+            return ("red".equals(name) && RED_kD >= 0) ? RED_kD : kD;
+        }
+
+        /**
+         * Shared closed-loop steering PID calculation with flip hysteresis, Schmitt-trigger
+         * settling deadband, and non-reversing derivative braking.
+         * Returns the clamped servo power in [-1.0, 1.0].
+         */
+        private double calculateSteerPower(double error, boolean flipped) {
+            currentErrorDeg = Math.toDegrees(error);
+
+            // Delta time calculation
+            long nowNs = System.nanoTime();
+            double dt = (lastTimeNs > 0) ? (nowNs - lastTimeNs) / 1e9 : 0.02;
+            lastTimeNs = nowNs;
+            if (dt <= 0 || dt > 0.5) {
+                dt = 0.02;
+                // Time gap too large — reset derivative and integral to avoid stale state
+                integral = 0;
+                filteredDerivative = 0;
+                lastError = error;
+                lastFlipped = flipped;
+            }
+
+            // If the flip state changed since last frame, the stored lastError is in a different
+            // frame of reference — reset it to avoid a massive derivative spike.
+            if (flipped != lastFlipped) {
+                lastError = error;
+                filteredDerivative = 0;
+                steerSettled = false;
+            }
+            lastFlipped = flipped;
+
+            // Keep filtered velocity estimate continuously updated (even while settled)
+            double safeDt = Math.max(dt, 0.002);
+            double rawDerivative = (error - lastError) / safeDt;
+            filteredDerivative = DERIVATIVE_FILTER_ALPHA * rawDerivative
+                    + (1.0 - DERIVATIVE_FILTER_ALPHA) * filteredDerivative;
+            lastError = error;
+
+            // Schmitt-trigger settling deadband: stop once <= STEER_TOLERANCE,
+            // stay off until error exceeds wakeTolerance so coast/backlash never hunts across 0.
+            double wakeTolerance = Math.max(STEER_WAKE_TOLERANCE, STEER_TOLERANCE * 1.8);
+            if (steerSettled) {
+                if (Math.abs(error) <= wakeTolerance) {
+                    integral = 0;
+                    return 0;
+                }
+                steerSettled = false;
+            }
+            if (Math.abs(error) <= STEER_TOLERANCE) {
+                steerSettled = true;
+                integral = 0;
+                return 0;
+            }
+
+            // PID calculation
+            integral += error * dt;
+            integral = Math.max(-MAX_INTEGRAL, Math.min(MAX_INTEGRAL, integral));
+
+            double turnPower = (kP * error) + (kI * integral) + (getEffectiveKd() * filteredDerivative);
+
+            // Prevent D-term from actively reversing past 0 before crossing target (brake to 0 instead)
+            if (turnPower != 0 && Math.signum(turnPower) != Math.signum(error)) {
+                turnPower = 0;
+            }
+
+            // Static friction feedforward only while actively commanding motion
+            if (turnPower != 0 && kStatic > 0) {
+                turnPower += Math.signum(error) * kStatic;
+            }
+
+            if (SERVO_REVERSED) {
+                turnPower = -turnPower;
+            }
+
+            return Math.max(-1.0, Math.min(1.0, turnPower));
+        }
+
+        /** Writes servo power only when changed meaningfully (or transitioning to 0) to reduce bus traffic. */
+        private void sendServoPower(double power) {
+            enablePwm();
+            if (Double.isNaN(lastSentServoPower)
+                    || (power == 0 && lastSentServoPower != 0)
+                    || Math.abs(power - lastSentServoPower) >= SERVO_CACHE_THRESHOLD) {
+                servo.setPower(power);
+                lastSentServoPower = power;
+            }
+            currentServoPower = power;
+        }
+
+        /** Applies 90-degree flip optimization with hysteresis around 90 degrees. */
+        private boolean shouldFlip(double error) {
+            double threshold = lastFlipped ? FLIP_EXIT_RAD : FLIP_ENTER_RAD;
+            return Math.abs(error) > threshold;
         }
 
         /**
@@ -212,54 +349,23 @@ public class SwerveDriveV2 {
             // Shortest angular difference between target and current [-PI, PI]
             double error = normalizeAngle(commandedAngle - currentAngle);
 
-            // Swerve angle optimization: if error > 90 deg, invert motor direction and turn <= 90 deg
+            // Swerve angle optimization with hysteresis: if error > ~90 deg, flip motor & turn <= ~90 deg
             double drivePower = commandedPower;
-            if (Math.abs(error) > Math.PI / 2.0) {
-                if (error > 0) {
-                    error -= Math.PI;
-                } else {
-                    error += Math.PI;
-                }
+            boolean flipped = shouldFlip(error);
+            if (flipped) {
+                error = error > 0 ? error - Math.PI : error + Math.PI;
                 drivePower = -drivePower;
             }
 
-            // Delta time calculation
-            long nowNs = System.nanoTime();
-            double dt = (lastTimeNs > 0) ? (nowNs - lastTimeNs) / 1e9 : 0.02;
-            lastTimeNs = nowNs;
-            if (dt <= 0 || dt > 0.5) {
-                dt = 0.02;
-                // Time gap too large — don't trust old derivative/integral
-                integral = 0;
-                lastError = error;
-            }
+            double turnPower = calculateSteerPower(error, flipped);
 
-            // PID calculation
-            integral += error * dt;
-            integral = Math.max(-MAX_INTEGRAL, Math.min(MAX_INTEGRAL, integral));
+            // Cosine scaling: clamp >= 0 so 90-95 deg hysteresis never drives the motor backwards
+            double cosScale = Math.max(0.0, Math.cos(error));
+            double alignedDrivePower = drivePower * cosScale;
+            double finalDrivePower = Math.abs(alignedDrivePower) < DEADZONE ? 0 : alignedDrivePower;
 
-            double derivative = (error - lastError) / dt;
-            lastError = error;
-
-            double turnPower = (kP * error) + (kI * integral) + (kD * derivative);
-
-            // Add static friction compensation: minimum power to get the servo moving
-            if (Math.abs(error) > STEER_TOLERANCE) {
-                turnPower += Math.signum(turnPower) * kStatic;
-            }
-
-            if (SERVO_REVERSED) {
-                turnPower = -turnPower;
-            }
-
-            // Clamp servo power to [-1.0, 1.0]
-            turnPower = Math.max(-1.0, Math.min(1.0, turnPower));
-
-            double finalDrivePower = Math.abs(drivePower) < DEADZONE ? 0 : drivePower;
-            enablePwm();
-            servo.setPower(turnPower);
+            sendServoPower(turnPower);
             motor.setPower(finalDrivePower);
-            currentServoPower = turnPower;
             currentMotorPower = finalDrivePower;
         }
 
@@ -275,77 +381,70 @@ public class SwerveDriveV2 {
             // Shortest angular difference between target and current [-PI, PI]
             double error = normalizeAngle(commandedAngle - currentAngle);
 
-            // Swerve angle optimization: turn <= 90 deg
-            if (Math.abs(error) > Math.PI / 2.0) {
-                if (error > 0) {
-                    error -= Math.PI;
-                } else {
-                    error += Math.PI;
-                }
+            boolean flipped = shouldFlip(error);
+            if (flipped) {
+                error = error > 0 ? error - Math.PI : error + Math.PI;
             }
 
-            // Delta time calculation
-            long nowNs = System.nanoTime();
-            double dt = (lastTimeNs > 0) ? (nowNs - lastTimeNs) / 1e9 : 0.02;
-            lastTimeNs = nowNs;
-            if (dt <= 0 || dt > 0.5) {
-                dt = 0.02;
-                integral = 0;
-                lastError = error;
-            }
-
-            // PID calculation
-            integral += error * dt;
-            integral = Math.max(-MAX_INTEGRAL, Math.min(MAX_INTEGRAL, integral));
-
-            double derivative = (error - lastError) / dt;
-            lastError = error;
-
-            double turnPower = (kP * error) + (kI * integral) + (kD * derivative);
-
-            if (Math.abs(error) > STEER_TOLERANCE) {
-                turnPower += Math.signum(turnPower) * kStatic;
-            }
-
-            if (SERVO_REVERSED) {
-                turnPower = -turnPower;
-            }
-
-            turnPower = Math.max(-1.0, Math.min(1.0, turnPower));
-            enablePwm();
-            servo.setPower(turnPower);
-            currentServoPower = turnPower;
+            double turnPower = calculateSteerPower(error, flipped);
+            sendServoPower(turnPower);
         }
 
         /** Directly set continuous rotation servo power (bypassing PID, for open-loop hardware testing). */
         public void setDirectServoPower(double power) {
             double clamped = Math.max(-1.0, Math.min(1.0, power));
-            enablePwm();
-            servo.setPower(clamped);
-            currentServoPower = clamped;
+            if (SERVO_REVERSED) {
+                clamped = -clamped;
+            }
+            sendServoPower(clamped);
         }
 
         /** Disables PWM output to this servo, completely de-energizing it so it can be moved freely by hand. */
         public void disablePwm() {
-            if (servo instanceof PwmControl) {
-                ((PwmControl) servo).setPwmDisable();
+            if (pwmEnabled) {
+                if (Double.isNaN(lastSentServoPower) || lastSentServoPower != 0) {
+                    servo.setPower(0);
+                }
+                if (servo instanceof PwmControl) {
+                    ((PwmControl) servo).setPwmDisable();
+                }
             }
+            pwmEnabled = false;
+            lastSentServoPower = Double.NaN;
             currentServoPower = 0;
+            currentErrorDeg = 0;
+            integral = 0;
+            lastError = 0;
+            filteredDerivative = 0;
+            lastFlipped = false;
+            steerSettled = false;
+            lastTimeNs = 0;
         }
 
         /** Enables PWM output to this servo so it can receive power commands. */
         public void enablePwm() {
-            if (servo instanceof PwmControl) {
-                ((PwmControl) servo).setPwmEnable();
+            if (!pwmEnabled) {
+                if (servo instanceof PwmControl) {
+                    ((PwmControl) servo).setPwmEnable();
+                }
+                pwmEnabled = true;
+                lastSentServoPower = Double.NaN;
             }
         }
 
         public void stopSteer() {
-            servo.setPower(0);
+            if (Double.isNaN(lastSentServoPower) || lastSentServoPower != 0) {
+                servo.setPower(0);
+                lastSentServoPower = 0;
+            }
             integral = 0;
             lastError = 0;
+            filteredDerivative = 0;
+            lastFlipped = false;
+            steerSettled = false;
             lastTimeNs = 0;  // reset so next PID call doesn't get a stale time gap
             currentServoPower = 0;
+            currentErrorDeg = 0;
         }
 
         public void stopMotor() {
@@ -361,52 +460,65 @@ public class SwerveDriveV2 {
 
     private Module[] modules;
     private IMU imu;
+    private GoBildaPinpointDriver pinpoint;
+    private double yawOffsetRad = 0.0;
 
     public void init(HardwareMap hMap) {
-        imu = hMap.get(IMU.class, "imu");
-        imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
-                RevHubOrientationOnRobot.LogoFacingDirection.UP,
-                RevHubOrientationOnRobot.UsbFacingDirection.BACKWARD)));
-        imu.resetYaw();
+        // Enable Lynx bulk caching mode across all REV Hubs for ~6x faster loop speeds (~8ms)
+        try {
+            List<LynxModule> allHubs = hMap.getAll(LynxModule.class);
+            for (LynxModule hub : allHubs) {
+                hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
+            }
+        } catch (Exception ignored) {
+            // Graceful fallback for simulation or non-Lynx hardware
+        }
+
+        // Auto-detect goBILDA Pinpoint driver for drift-free, high-precision IMU yaw
+        try {
+            pinpoint = hMap.get(GoBildaPinpointDriver.class, "pinpoint");
+        } catch (Exception ignored) {
+            pinpoint = null;
+        }
+
+        // Initialize REV Hub IMU as fallback
+        try {
+            imu = hMap.get(IMU.class, "imu");
+            imu.initialize(new IMU.Parameters(new RevHubOrientationOnRobot(
+                    RevHubOrientationOnRobot.LogoFacingDirection.UP,
+                    RevHubOrientationOnRobot.UsbFacingDirection.FORWARD)));
+            imu.resetYaw();
+        } catch (Exception ignored) {
+            imu = null;
+        }
+        resetYaw(); // Ensure starting heading is 0.0 even if Pinpoint holds an old angle
 
         double halfL = WheelbaseLength / 2.0, halfW = WheelbaseWidth / 2.0;
 
-        // Build encoder sources: OctoQuad (I2C) or motor encoder ports
-        SteeringEncoder redEnc, blueEnc, greenEnc, yellowEnc;
-        if (USE_OCTOQUAD) {
-            OctoQuad oq = hMap.get(OctoQuad.class, OCTOQUAD_NAME);
-            redEnc    = new OctoQuadEncoder(oq, RED_ENCODER_CHANNEL);
-            blueEnc   = new OctoQuadEncoder(oq, BLUE_ENCODER_CHANNEL);
-            greenEnc  = new OctoQuadEncoder(oq, GREEN_ENCODER_CHANNEL);
-            yellowEnc = new OctoQuadEncoder(oq, YELLOW_ENCODER_CHANNEL);
-        } else {
-            redEnc    = new MotorPortEncoder(hMap.get(DcMotor.class, "redServoEncoder"));
-            blueEnc   = new MotorPortEncoder(hMap.get(DcMotor.class, "blueServoEncoder"));
-            greenEnc  = new MotorPortEncoder(hMap.get(DcMotor.class, "greenServoEncoder"));
-            yellowEnc = new MotorPortEncoder(hMap.get(DcMotor.class, "yellowServoEncoder"));
-        }
+        // Read all four steering encoders from the OctoQuad I2C board
+        SteeringEncoder[] encs = createOctoQuadEncoders(hMap);
 
         modules = new Module[]{
                 new Module("red",
                         hMap.get(CRServo.class, "redServo"),
                         hMap.get(DcMotor.class, "redMotor"),
-                        redEnc,
-                        -halfW,  halfL, Math.toRadians(RED_OFFSET_DEG), ENCODER_REVERSED),
+                        encs[0],
+                        -halfW,  halfL, Math.toRadians(RED_OFFSET_DEG),    ENCODER_REVERSED ^ RED_ENCODER_REVERSED),
                 new Module("blue",
                         hMap.get(CRServo.class, "blueServo"),
                         hMap.get(DcMotor.class, "blueMotor"),
-                        blueEnc,
-                         halfW,  halfL, Math.toRadians(BLUE_OFFSET_DEG), ENCODER_REVERSED),
+                        encs[1],
+                         halfW,  halfL, Math.toRadians(BLUE_OFFSET_DEG),   ENCODER_REVERSED ^ BLUE_ENCODER_REVERSED),
                 new Module("green",
                         hMap.get(CRServo.class, "greenServo"),
                         hMap.get(DcMotor.class, "greenMotor"),
-                        greenEnc,
-                        -halfW, -halfL, Math.toRadians(GREEN_OFFSET_DEG), ENCODER_REVERSED),
+                        encs[2],
+                        -halfW, -halfL, Math.toRadians(GREEN_OFFSET_DEG),  ENCODER_REVERSED ^ GREEN_ENCODER_REVERSED),
                 new Module("yellow",
                         hMap.get(CRServo.class, "yellowServo"),
                         hMap.get(DcMotor.class, "yellowMotor"),
-                        yellowEnc,
-                         halfW, -halfL, Math.toRadians(YELLOW_OFFSET_DEG), ENCODER_REVERSED),
+                        encs[3],
+                         halfW, -halfL, Math.toRadians(YELLOW_OFFSET_DEG), ENCODER_REVERSED ^ YELLOW_ENCODER_REVERSED),
         };
 
         for (Module m : modules) {
@@ -446,8 +558,70 @@ public class SwerveDriveV2 {
         }
     }
 
+    /** Sets an explicit Pinpoint driver instance (e.g. from PinpointOdometry). */
+    public void setPinpoint(GoBildaPinpointDriver pinpoint) {
+        this.pinpoint = pinpoint;
+        resetYaw();
+    }
+
+    public GoBildaPinpointDriver getPinpoint() {
+        return pinpoint;
+    }
+
+    /** True if currently using the goBILDA Pinpoint IMU for heading. */
+    public boolean isUsingPinpoint() {
+        return pinpoint != null;
+    }
+
+    /** Safely reads Pinpoint yaw in radians, returning NaN if Pinpoint is unavailable or calibrating. */
+    private double readPinpointYawSafe() {
+        if (pinpoint == null) return Double.NaN;
+        try {
+            pinpoint.update();
+            double raw = pinpoint.getHeading(AngleUnit.RADIANS);
+            return Double.isFinite(raw) ? raw : Double.NaN;
+        } catch (Exception ignored) {
+            return Double.NaN;
+        }
+    }
+
+    /**
+     * Returns the robot yaw heading in radians [-PI, PI], prioritizing goBILDA Pinpoint IMU.
+     * Subtracts any driver reset offset so field-centric zero is preserved without wiping odometry.
+     */
+    public double getHeadingRad() {
+        double rawYaw = readPinpointYawSafe();
+        if (!Double.isFinite(rawYaw)) {
+            if (imu != null) {
+                try {
+                    rawYaw = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
+                } catch (Exception ignored) {
+                    rawYaw = 0.0;
+                }
+            } else {
+                rawYaw = 0.0;
+            }
+            return normalizeAngle(rawYaw);
+        }
+        return normalizeAngle(rawYaw - yawOffsetRad);
+    }
+
+    /**
+     * Resets field-centric "forward" to current robot heading.
+     * When using Pinpoint IMU, this zeroes the drive yaw WITHOUT wiping the robot's (X, Y) field position!
+     */
     public void resetYaw() {
-        if (imu != null) imu.resetYaw();
+        double pinpointYaw = readPinpointYawSafe();
+        if (Double.isFinite(pinpointYaw)) {
+            yawOffsetRad = pinpointYaw;
+        } else if (imu != null) {
+            try {
+                imu.resetYaw();
+            } catch (Exception ignored) {}
+            yawOffsetRad = 0.0;
+        } else {
+            yawOffsetRad = 0.0;
+        }
     }
 
     public Module[] getModules() {
@@ -457,7 +631,12 @@ public class SwerveDriveV2 {
     public void stop() {
         if (modules != null) {
             for (Module m : modules) {
-                m.stop();
+                if (RELAX_SERVOS_WHEN_IDLE) {
+                    m.stopMotor();
+                    m.disablePwm();
+                } else {
+                    m.stop();
+                }
             }
         }
     }
@@ -470,38 +649,23 @@ public class SwerveDriveV2 {
      * @param rotate  counter-clockwise (-1) to clockwise (+1)
      */
     public void move(float strafeX, float strafeY, float rotate) {
-        // No stick input: stop the motors and relax servos
-        if (Math.abs(strafeX) < DEADZONE && Math.abs(strafeY) < DEADZONE && Math.abs(rotate) < DEADZONE) {
-            for (Module m : modules) m.stop();
+        if (modules == null) return;
+
+        double cleanX = Math.abs(strafeX) < DEADZONE ? 0 : strafeX;
+        double cleanY = Math.abs(strafeY) < DEADZONE ? 0 : strafeY;
+        double cleanRotate = Math.abs(rotate) < DEADZONE ? 0 : rotate;
+
+        if (cleanX == 0 && cleanY == 0 && cleanRotate == 0) {
+            stop();
             return;
         }
 
-        enablePwm();
+        // Field-centric: turn the stick direction by the opposite of the robot's heading (via Pinpoint IMU).
+        double yaw = getHeadingRad();
+        double driveX = cleanX * Math.cos(-yaw) - cleanY * Math.sin(-yaw);
+        double driveY = cleanX * Math.sin(-yaw) + cleanY * Math.cos(-yaw);
 
-        // Field-centric: turn the stick direction by the opposite of the robot's heading.
-        double yaw = imu.getRobotYawPitchRollAngles().getYaw(AngleUnit.RADIANS);
-        double driveX = strafeX * Math.cos(-yaw) - strafeY * Math.sin(-yaw);
-        double driveY = strafeX * Math.sin(-yaw) + strafeY * Math.cos(-yaw);
-
-        // Calculate push vector at each module
-        double halfDiagonal = Math.hypot(WheelbaseLength, WheelbaseWidth) / 2.0;
-        double[] power = new double[modules.length];
-        double[] angle = new double[modules.length];
-        double maxPower = 1.0;
-
-        for (int i = 0; i < modules.length; i++) {
-            Module m = modules[i];
-            double pushX = driveX + rotate * (m.y / halfDiagonal);
-            double pushY = driveY - rotate * (m.x / halfDiagonal);
-            power[i] = Math.hypot(pushX, pushY);
-            angle[i] = Math.atan2(pushX, pushY); // 0 = forward, + = right
-            maxPower = Math.max(maxPower, power[i]);
-        }
-
-        // Normalize wheel powers so no wheel exceeds 1.0
-        for (int i = 0; i < modules.length; i++) {
-            modules[i].update(angle[i], power[i] / maxPower);
-        }
+        driveWithRobotVector(driveX, driveY, cleanRotate);
     }
 
     /**
@@ -513,15 +677,23 @@ public class SwerveDriveV2 {
      * @param rotate  counter-clockwise (-1) to clockwise (+1)
      */
     public void moveRobotCentric(float strafeX, float strafeY, float rotate) {
-        if (Math.abs(strafeX) < DEADZONE && Math.abs(strafeY) < DEADZONE && Math.abs(rotate) < DEADZONE) {
-            for (Module m : modules) m.stop();
+        if (modules == null) return;
+
+        double cleanX = Math.abs(strafeX) < DEADZONE ? 0 : strafeX;
+        double cleanY = Math.abs(strafeY) < DEADZONE ? 0 : strafeY;
+        double cleanRotate = Math.abs(rotate) < DEADZONE ? 0 : rotate;
+
+        if (cleanX == 0 && cleanY == 0 && cleanRotate == 0) {
+            stop();
             return;
         }
 
-        enablePwm();
+        driveWithRobotVector(cleanX, cleanY, cleanRotate);
+    }
 
-        double driveX = strafeX;
-        double driveY = strafeY;
+    /** Shared swerve kinematics solver in robot coordinates (+X right, +Y forward, +rotate CW). */
+    private void driveWithRobotVector(double driveX, double driveY, double cleanRotate) {
+        enablePwm();
 
         double halfDiagonal = Math.hypot(WheelbaseLength, WheelbaseWidth) / 2.0;
         double[] power = new double[modules.length];
@@ -530,22 +702,25 @@ public class SwerveDriveV2 {
 
         for (int i = 0; i < modules.length; i++) {
             Module m = modules[i];
-            double pushX = driveX + rotate * (m.y / halfDiagonal);
-            double pushY = driveY - rotate * (m.x / halfDiagonal);
+            double pushX = driveX + cleanRotate * (m.y / halfDiagonal);
+            double pushY = driveY - cleanRotate * (m.x / halfDiagonal);
             power[i] = Math.hypot(pushX, pushY);
-            angle[i] = Math.atan2(pushX, pushY);
+            angle[i] = Math.atan2(pushX, pushY); // 0 = forward, + = right
             maxPower = Math.max(maxPower, power[i]);
         }
 
+        // Normalize wheel powers so no wheel exceeds 1.0
         for (int i = 0; i < modules.length; i++) {
             modules[i].update(angle[i], power[i] / maxPower);
         }
     }
 
-    /** Normalizes an angle in radians to [-PI, PI]. */
+    /** Normalizes an angle in radians to [-PI, PI] safely in O(1) time. */
     public static double normalizeAngle(double radians) {
-        while (radians > Math.PI) radians -= 2.0 * Math.PI;
-        while (radians < -Math.PI) radians += 2.0 * Math.PI;
-        return radians;
+        if (!Double.isFinite(radians)) return 0.0;
+        double normalized = radians % (2.0 * Math.PI);
+        if (normalized > Math.PI) normalized -= 2.0 * Math.PI;
+        if (normalized < -Math.PI) normalized += 2.0 * Math.PI;
+        return normalized;
     }
 }

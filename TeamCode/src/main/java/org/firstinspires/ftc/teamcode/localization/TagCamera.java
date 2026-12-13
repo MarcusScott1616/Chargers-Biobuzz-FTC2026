@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.TurretCode;
+package org.firstinspires.ftc.teamcode.localization;
 
 import com.qualcomm.hardware.dfrobot.HuskyLens;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -54,16 +54,41 @@ public class TagCamera {
      */
     public static TagCamera init(HardwareMap hardwareMap, String configName) {
         HuskyLens husky = hardwareMap.get(HuskyLens.class, configName);
-        if (!husky.knock()) {
+        boolean connected = false;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (husky.knock()) {
+                connected = true;
+                break;
+            }
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ignored) {}
+        }
+        if (!connected) {
             throw new RuntimeException("HuskyLens '" + configName + "' not responding! Check the I2C cable.");
         }
         husky.selectAlgorithm(HuskyLens.Algorithm.TAG_RECOGNITION);
         return new TagCamera(husky);
     }
 
+    /**
+     * Safely attempts to initialize a HuskyLens in AprilTag mode; returns null if missing or unresponsive.
+     */
+    public static TagCamera tryInit(HardwareMap hardwareMap, String configName) {
+        try {
+            if (hardwareMap.tryGet(HuskyLens.class, configName) == null) {
+                return null;
+            }
+            return init(hardwareMap, configName);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     /** Read what the camera sees right now. Call once per loop. */
     public void update() {
-        blocks = husky.blocks();
+        HuskyLens.Block[] read = husky.blocks();
+        blocks = (read != null) ? read : new HuskyLens.Block[0];
     }
 
     /** Everything seen at the last update(). Used by HuskyTest to list the tag IDs. */

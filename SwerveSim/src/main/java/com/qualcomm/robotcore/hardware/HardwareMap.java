@@ -28,4 +28,24 @@ public class HardwareMap {
         }
         return (T) device;
     }
+
+    @SuppressWarnings("unchecked")
+    public <T> T tryGet(Class<? extends T> classOrInterface, String deviceName) {
+        try {
+            return get(classOrInterface, deviceName);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public <T> java.util.List<T> getAll(Class<? extends T> classOrInterface) {
+        java.util.List<T> list = new java.util.ArrayList<>();
+        for (Object device : devices.values()) {
+            if (classOrInterface.isInstance(device)) {
+                list.add((T) device);
+            }
+        }
+        return list;
+    }
 }
