@@ -1,12 +1,14 @@
 package org.firstinspires.ftc.teamcode.TurretCode;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 
-@TeleOp(name = "Easy Test Teleop", group = "Turret")
-public class EasyTestTeleop extends OpMode {
+@Disabled
+@TeleOp(name = "Flywheel Tester", group = "Turret")
+public class FlywheelTesterTeleOp extends OpMode {
 
     public int flywheelRPM = 3500;
     public double targetPower = 0.8;

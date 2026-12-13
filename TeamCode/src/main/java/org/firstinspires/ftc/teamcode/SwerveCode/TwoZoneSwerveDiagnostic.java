@@ -48,7 +48,7 @@ public class TwoZoneSwerveDiagnostic extends OpMode {
             swerve.resetEncoders();
         }
         telemetry.addLine("=== INIT (Servos Limp - Align Pods Forward & Press A) ===");
-        telemetry.addData("Encoder Source", swerve.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports (Fallback)");
+        telemetry.addData("Encoder Source", "OctoQuad (I2C)");
         if (modules != null) {
             for (TwoZoneSwerveDrive.Module m : modules) {
                 telemetry.addData(m.name.toUpperCase(),
@@ -142,7 +142,7 @@ public class TwoZoneSwerveDiagnostic extends OpMode {
                 TwoZoneSwerveDrive.CREEP_POWER, TwoZoneSwerveDrive.APPROACH_POWER,
                 TwoZoneSwerveDrive.FAST_TURN_POWER, TwoZoneSwerveDrive.SLOW_ZONE_DEG,
                 TwoZoneSwerveDrive.STEER_TOLERANCE_DEG);
-        telemetry.addData("Encoder Source", swerve.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports (Fallback)");
+        telemetry.addData("Encoder Source", "OctoQuad (I2C)");
 
         telemetry.addLine("=== POD STATUS ===");
         if (modules != null) {

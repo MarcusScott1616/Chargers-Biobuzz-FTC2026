@@ -85,7 +85,7 @@ public class TwoZoneSwerveXboxTeleOp extends OpMode {
         telemetry.addLine("RT: Boost (100%) | LT: Slow (25%)");
         telemetry.addLine("LB / Back: Reset Yaw | Start: Re-zero Encoders");
         telemetry.addLine("RB+A: FC/RC Toggle | RB+X: X-Brake");
-        telemetry.addData("Encoder Source", swerveDrive.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports");
+        telemetry.addData("Encoder Source", "OctoQuad (I2C)");
         telemetry.addData("IMU Source", swerveDrive.isUsingPinpoint() ? "Pinpoint IMU" : "REV Hub IMU");
         telemetry.update();
     }
@@ -108,7 +108,7 @@ public class TwoZoneSwerveXboxTeleOp extends OpMode {
                 lx, ly, rx, STICK_DEADZONE);
         telemetry.addData("Triggers", "LT:%.2f RT:%.2f",
                 gamepad1.left_trigger, gamepad1.right_trigger);
-        telemetry.addData("Encoder Source", swerveDrive.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports");
+        telemetry.addData("Encoder Source", "OctoQuad (I2C)");
         telemetry.addData("IMU Source", swerveDrive.isUsingPinpoint() ? "Pinpoint IMU" : "REV Hub IMU");
         telemetry.update();
     }
@@ -211,7 +211,7 @@ public class TwoZoneSwerveXboxTeleOp extends OpMode {
         telemetry.addData("Two-Zone", "Fast:%.2f | Zone:%.0f° Creep:%.2f",
                 TwoZoneSwerveDrive.FAST_TURN_POWER, TwoZoneSwerveDrive.SLOW_ZONE_DEG,
                 TwoZoneSwerveDrive.CREEP_POWER);
-        telemetry.addData("Encoders", swerveDrive.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports");
+        telemetry.addData("Encoders", "OctoQuad (I2C)");
 
         if (swerveDrive.getModules() != null) {
             for (TwoZoneSwerveDrive.Module m : swerveDrive.getModules()) {
@@ -223,6 +223,9 @@ public class TwoZoneSwerveXboxTeleOp extends OpMode {
         }
         telemetry.update();
     }
+
+
+
 
     @Override
     public void stop() {

@@ -1,6 +1,5 @@
 package org.firstinspires.ftc.teamcode.SwerveCode;
 
-import com.qualcomm.hardware.digitalchickenlabs.OctoQuad;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
@@ -25,7 +24,7 @@ import java.util.List;
  *   3. Settled Band (|error| <= STEER_TOLERANCE_DEG): cuts power to 0 and stays
  *      quiet until error exceeds STEER_WAKE_DEG (Schmitt-trigger deadband).
  *
- * Shares hardware config, OctoQuad/MotorPort encoders, and polarity flags with SwerveDriveV2.
+ * Shares hardware config, OctoQuad encoders, and polarity flags with SwerveDriveV2.
  */
 public class TwoZoneSwerveDrive {
 
@@ -338,8 +337,8 @@ public class TwoZoneSwerveDrive {
     private Module[] modules;
     private IMU imu;
     private GoBildaPinpointDriver pinpoint;
+    private boolean autoUpdatePinpoint = true;
     private double yawOffsetRad = 0.0;
-    private boolean usingOctoQuad = false;
     private int speedPercent = MAX_SPEED_PERCENT;
     private boolean lastDpadUp = false;
     private boolean lastDpadDown = false;
@@ -374,52 +373,31 @@ public class TwoZoneSwerveDrive {
         double halfL = WheelbaseLength / 2.0;
         double halfW = WheelbaseWidth / 2.0;
 
-        SwerveDriveV2.SteeringEncoder redEnc = null, blueEnc = null, greenEnc = null, yellowEnc = null;
-        usingOctoQuad = false;
-        if (SwerveDriveV2.USE_OCTOQUAD) {
-            try {
-                OctoQuad oq = hMap.get(OctoQuad.class, SwerveDriveV2.OCTOQUAD_NAME);
-                oq.setCachingMode(OctoQuad.CachingMode.AUTO);
-                redEnc    = new SwerveDriveV2.OctoQuadEncoder(oq, SwerveDriveV2.RED_ENCODER_CHANNEL);
-                blueEnc   = new SwerveDriveV2.OctoQuadEncoder(oq, SwerveDriveV2.BLUE_ENCODER_CHANNEL);
-                greenEnc  = new SwerveDriveV2.OctoQuadEncoder(oq, SwerveDriveV2.GREEN_ENCODER_CHANNEL);
-                yellowEnc = new SwerveDriveV2.OctoQuadEncoder(oq, SwerveDriveV2.YELLOW_ENCODER_CHANNEL);
-                usingOctoQuad = true;
-            } catch (Exception ignored) {
-                usingOctoQuad = false;
-            }
-        }
-
-        if (redEnc == null) {
-            redEnc    = new SwerveDriveV2.MotorPortEncoder(hMap.tryGet(DcMotor.class, "redServoEncoder"));
-            blueEnc   = new SwerveDriveV2.MotorPortEncoder(hMap.tryGet(DcMotor.class, "blueServoEncoder"));
-            greenEnc  = new SwerveDriveV2.MotorPortEncoder(hMap.tryGet(DcMotor.class, "greenServoEncoder"));
-            yellowEnc = new SwerveDriveV2.MotorPortEncoder(hMap.tryGet(DcMotor.class, "yellowServoEncoder"));
-        }
+        SwerveDriveV2.SteeringEncoder[] encs = SwerveDriveV2.createOctoQuadEncoders(hMap);
 
         modules = new Module[]{
                 new Module("red",
                         hMap.get(CRServo.class, "redServo"),
                         hMap.get(DcMotor.class, "redMotor"),
-                        redEnc,
+                        encs[0],
                         -halfW,  halfL, Math.toRadians(SwerveDriveV2.RED_OFFSET_DEG),
                         SwerveDriveV2.ENCODER_REVERSED ^ SwerveDriveV2.RED_ENCODER_REVERSED),
                 new Module("blue",
                         hMap.get(CRServo.class, "blueServo"),
                         hMap.get(DcMotor.class, "blueMotor"),
-                        blueEnc,
+                        encs[1],
                          halfW,  halfL, Math.toRadians(SwerveDriveV2.BLUE_OFFSET_DEG),
                         SwerveDriveV2.ENCODER_REVERSED ^ SwerveDriveV2.BLUE_ENCODER_REVERSED),
                 new Module("green",
                         hMap.get(CRServo.class, "greenServo"),
                         hMap.get(DcMotor.class, "greenMotor"),
-                        greenEnc,
+                        encs[2],
                         -halfW, -halfL, Math.toRadians(SwerveDriveV2.GREEN_OFFSET_DEG),
                         SwerveDriveV2.ENCODER_REVERSED ^ SwerveDriveV2.GREEN_ENCODER_REVERSED),
                 new Module("yellow",
                         hMap.get(CRServo.class, "yellowServo"),
                         hMap.get(DcMotor.class, "yellowMotor"),
-                        yellowEnc,
+                        encs[3],
                          halfW, -halfL, Math.toRadians(SwerveDriveV2.YELLOW_OFFSET_DEG),
                         SwerveDriveV2.ENCODER_REVERSED ^ SwerveDriveV2.YELLOW_ENCODER_REVERSED),
         };
@@ -457,9 +435,21 @@ public class TwoZoneSwerveDrive {
         resetYaw();
     }
 
+    /**
+     * When false, assumes PinpointOdometry already called pinpoint.update() this loop so
+     * getHeadingRad() skips a duplicate I2C update while resetYaw() still reads fresh.
+     */
+    public void setAutoUpdatePinpoint(boolean autoUpdate) {
+        this.autoUpdatePinpoint = autoUpdate;
+    }
+
+    /** Aligns field-centric stick-forward (yaw = 0) to a field heading in degrees (e.g. 90 upfield). */
+    public void setFieldForwardHeadingDeg(double fieldForwardDeg) {
+        this.yawOffsetRad = SwerveDriveV2.normalizeAngle(Math.toRadians(fieldForwardDeg));
+    }
+
     public GoBildaPinpointDriver getPinpoint() { return pinpoint; }
     public boolean isUsingPinpoint()          { return pinpoint != null; }
-    public boolean isUsingOctoQuad()          { return usingOctoQuad; }
     public Module[] getModules()              { return modules; }
 
     /** Resets match speed to 80% and snapshots initial D-Pad button states. */
@@ -511,10 +501,12 @@ public class TwoZoneSwerveDrive {
         return speedPercent;
     }
 
-    private double readPinpointYawSafe() {
+    private double readPinpointYawSafe(boolean forceUpdate) {
         if (pinpoint == null) return Double.NaN;
         try {
-            pinpoint.update();
+            if (forceUpdate || autoUpdatePinpoint) {
+                pinpoint.update();
+            }
             double raw = pinpoint.getHeading(AngleUnit.RADIANS);
             return Double.isFinite(raw) ? raw : Double.NaN;
         } catch (Exception ignored) {
@@ -523,7 +515,7 @@ public class TwoZoneSwerveDrive {
     }
 
     public double getHeadingRad() {
-        double rawYaw = readPinpointYawSafe();
+        double rawYaw = readPinpointYawSafe(false);
         if (!Double.isFinite(rawYaw)) {
             if (imu != null) {
                 try {
@@ -540,7 +532,7 @@ public class TwoZoneSwerveDrive {
     }
 
     public void resetYaw() {
-        double pinpointYaw = readPinpointYawSafe();
+        double pinpointYaw = readPinpointYawSafe(true);
         if (Double.isFinite(pinpointYaw)) {
             yawOffsetRad = pinpointYaw;
         } else if (imu != null) {

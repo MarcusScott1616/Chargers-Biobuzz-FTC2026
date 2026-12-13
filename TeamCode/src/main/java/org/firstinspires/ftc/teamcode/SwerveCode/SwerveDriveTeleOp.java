@@ -16,7 +16,7 @@ public class SwerveDriveTeleOp extends OpMode {
         telemetry.addLine("Swerve Drive TeleOp Ready");
         telemetry.addLine("Gamepad 1 Back/Guide: Reset Field-Centric Yaw");
         telemetry.addLine("Gamepad 1 Start: Re-zero Pod Steering Encoders");
-        telemetry.addData("Encoder Source", swerveDrive.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports");
+        telemetry.addData("Encoder Source", "OctoQuad (I2C)");
         telemetry.addData("IMU Source", swerveDrive.isUsingPinpoint() ? "Pinpoint IMU" : "REV Hub IMU");
         telemetry.update();
     }
@@ -50,7 +50,7 @@ public class SwerveDriveTeleOp extends OpMode {
         telemetry.addData("Heading", "%.1f° (IMU: %s)",
                 Math.toDegrees(swerveDrive.getHeadingRad()),
                 swerveDrive.isUsingPinpoint() ? "Pinpoint" : "REV Hub");
-        telemetry.addData("Encoder Src", swerveDrive.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports");
+        telemetry.addData("Encoder Src", "OctoQuad (I2C)");
         telemetry.addData("PID / Rev", "kP:%.2f kD:%.3f Tol:%.1f° | SrvRev:%b",
                 SwerveDriveV2.kP, SwerveDriveV2.kD,
                 Math.toDegrees(SwerveDriveV2.STEER_TOLERANCE),

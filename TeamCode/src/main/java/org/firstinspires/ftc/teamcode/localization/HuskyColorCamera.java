@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.TurretCode;
+package org.firstinspires.ftc.teamcode.localization;
 
 import com.qualcomm.hardware.dfrobot.HuskyLens;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -16,11 +16,12 @@ import java.util.List;
  *   2. Long-press the function wheel to open the settings menu.
  *   3. Navigate to "Learn Multiple" and click to set it to ON.
  *   4. Save & return to the main screen.
- *   5. Point the crosshairs at your Alliance Nectar:
+ *   5. Point the crosshairs at Pollen (yellow ball):
  *      - Press the top learn button once. A box labeled "ID 1" will appear.
- *   6. Point the crosshairs at Pollen:
+ *   6. Point the crosshairs at Red Nectar:
  *      - Press the learn button again. A box labeled "ID 2" will appear.
- *   7. (Optional) Point at Opponent Nectar as "ID 3" so you know to ignore it.
+ *   7. Point the crosshairs at Blue Nectar:
+ *      - Press the learn button again. A box labeled "ID 3" will appear.
  *
  * In code:
  *   Call update() ONCE per loop, then query getPrioritizedTarget(), getBestByColorId(), etc.
@@ -114,7 +115,7 @@ public class HuskyColorCamera {
         return targets;
     }
 
-    /** Returns all targets matching a specific color ID (e.g. 1 = Nectar, 2 = Pollen). */
+    /** Returns all targets matching a specific color ID (1 = Pollen, 2 = Red Nectar, 3 = Blue Nectar). */
     public List<ColorTarget> getTargetsById(int id) {
         List<ColorTarget> matching = new ArrayList<>();
         for (ColorTarget t : targets) {
@@ -145,8 +146,8 @@ public class HuskyColorCamera {
      *   2. If no primary is visible, returns the best secondary ID (e.g. Pollen) target.
      *   3. If neither is visible, returns null.
      *
-     * @param primaryId   ID of highest priority element (e.g. 1 for Nectar)
-     * @param secondaryId ID of fallback element (e.g. 2 for Pollen)
+     * @param primaryId   ID of highest priority element (2 = Red Nectar, 3 = Blue Nectar)
+     * @param secondaryId ID of fallback element (1 = Pollen)
      */
     public ColorTarget getPrioritizedTarget(int primaryId, int secondaryId) {
         ColorTarget primary = getBestByColorId(primaryId);

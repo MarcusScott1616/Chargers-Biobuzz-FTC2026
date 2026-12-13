@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.TurretCode;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import org.firstinspires.ftc.teamcode.localization.TagCamera;
 
 /*
  * Turret Test - try out both turrets, tune them, and build the shot tables.
@@ -52,10 +53,12 @@ public class TurretTestTeleOp extends OpMode {
 
     @Override
     public void init() {
+        Turret.clearSavedTurretZeros();
         turretCam = TagCamera.init(hardwareMap, "turretHusky");
 
-        nectar.init(hardwareMap, turretCam, turretCam);
-        pollen.init(hardwareMap, turretCam, null);   // shares distance, no aim camera for Pollen
+        nectar.init(hardwareMap, turretCam, turretCam, false);
+        pollen.init(hardwareMap, turretCam, null, false);   // shares distance, no aim camera for Pollen
+        pollen.setMasterTurret(nectar);
 
         telemetry.addLine("Turrets ready. Choose alliance: X = BLUE, A = RED");
     }
@@ -77,6 +80,8 @@ public class TurretTestTeleOp extends OpMode {
             alliance = DEFAULT_ALLIANCE;
             telemetry.log().add("WARNING: No alliance selected! Defaulting to " + DEFAULT_ALLIANCE.toUpperCase());
         }
+        nectar.resetTurretAtStartAngle(false);
+        pollen.resetTurretAtStartAngle(false);
     }
 
     @Override
@@ -142,9 +147,12 @@ public class TurretTestTeleOp extends OpMode {
         telemetry.addData("Cluster", t.getClusterName() == null ? "none" : t.getClusterName());
         telemetry.addData("Tag seen", t.isTagVisible());
         telemetry.addData("Distance (in)", "%.1f", t.getDistanceIn());
-        telemetry.addData("Aim error (deg)", "%.1f   turret at %.0f deg", t.getAimErrorDeg(), t.getTurretDeg());
+        telemetry.addData("Aim error (deg)", "%.1f | Turret %.1f -> %.1f deg [%s, Srv %+.2f]",
+                t.getAimErrorDeg(), t.getTurretDeg(), t.getTargetTurretDeg(),
+                t.getTurretPanState(), t.getTurretPanPower());
         telemetry.addData("RPM", "%.0f / %.0f target", t.getCurrentRpm(), t.getTargetRpm());
-        telemetry.addData("Hood (deg)", "%.1f (gear ratio: %.2f)", t.getTargetHoodDeg(), t.getHoodGearRatio());
+        telemetry.addData("Hood (deg)", "%.1f (%s, gear ratio: %.2f)",
+                t.getTargetHoodDeg(), t.getHoodServoStatus(), t.getHoodGearRatio());
         telemetry.addLine();
     }
 

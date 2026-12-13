@@ -124,7 +124,7 @@ public class SwerveXboxTeleOp extends OpMode {
         telemetry.addLine("RT: Boost | LT: Slow | A: Toggle FC/RC");
         telemetry.addLine("LB: Reset Yaw | RB: Re-zero Encoders");
         telemetry.addLine("X: X-Brake | Y: Snap to 90°");
-        telemetry.addData("Encoder Source", swerveDrive.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports");
+        telemetry.addData("Encoder Source", "OctoQuad (I2C)");
         telemetry.addData("IMU Source", swerveDrive.isUsingPinpoint() ? "Pinpoint IMU" : "REV Hub IMU");
         telemetry.update();
     }
@@ -296,7 +296,7 @@ public class SwerveXboxTeleOp extends OpMode {
         }
 
         telemetry.addData("IMU", swerveDrive.isUsingPinpoint() ? "Pinpoint" : "REV Hub");
-        telemetry.addData("Encoders", swerveDrive.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports");
+        telemetry.addData("Encoders", "OctoQuad (I2C)");
         telemetry.update();
     }
 

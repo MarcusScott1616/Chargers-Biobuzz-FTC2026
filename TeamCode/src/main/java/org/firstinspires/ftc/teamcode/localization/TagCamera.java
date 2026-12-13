@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.TurretCode;
+package org.firstinspires.ftc.teamcode.localization;
 
 import com.qualcomm.hardware.dfrobot.HuskyLens;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -69,6 +69,20 @@ public class TagCamera {
         }
         husky.selectAlgorithm(HuskyLens.Algorithm.TAG_RECOGNITION);
         return new TagCamera(husky);
+    }
+
+    /**
+     * Safely attempts to initialize a HuskyLens in AprilTag mode; returns null if missing or unresponsive.
+     */
+    public static TagCamera tryInit(HardwareMap hardwareMap, String configName) {
+        try {
+            if (hardwareMap.tryGet(HuskyLens.class, configName) == null) {
+                return null;
+            }
+            return init(hardwareMap, configName);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     /** Read what the camera sees right now. Call once per loop. */

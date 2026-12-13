@@ -8,7 +8,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 
 /*
  * Swerve Diagnostic - test each drive motor, continuous steering servo,
- * REV Through-Bore encoders (via OctoQuad or motor ports), and Pinpoint IMU.
+ * REV Through-Bore encoders (via OctoQuad), and Pinpoint IMU.
  *
  * GAMEPAD 1
  *   D-pad up      run RED drive motor
@@ -63,7 +63,7 @@ public class SwerveDiagnostic extends OpMode {
             swerve.resetEncoders();
         }
         telemetry.addLine("=== INIT (Servos Limp - Align Pods Forward & Press A) ===");
-        telemetry.addData("Encoder Source", swerve.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports (Fallback)");
+        telemetry.addData("Encoder Source", "OctoQuad (I2C)");
         if (modules != null) {
             for (SwerveDriveV2.Module m : modules) {
                 telemetry.addData(m.name.toUpperCase(),
@@ -189,7 +189,7 @@ public class SwerveDiagnostic extends OpMode {
         telemetry.addData("PID (R-Stick ↑↓ kP, ←→ kD | R3=" + (tuneRedKd ? "RED_kD" : "Global_kD") + ")",
                 "kP:%.2f kD:%.3f Red_kD:%.3f Tol:%.1f°",
                 SwerveDriveV2.kP, SwerveDriveV2.kD, SwerveDriveV2.RED_kD, Math.toDegrees(SwerveDriveV2.STEER_TOLERANCE));
-        telemetry.addData("Encoder Source", swerve.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports (Fallback)");
+        telemetry.addData("Encoder Source", "OctoQuad (I2C)");
         telemetry.addData("Heading", "%.1f° (Source: %s)",
                 Math.toDegrees(swerve.getHeadingRad()),
                 swerve.isUsingPinpoint() ? "Pinpoint IMU" : "REV Hub IMU");

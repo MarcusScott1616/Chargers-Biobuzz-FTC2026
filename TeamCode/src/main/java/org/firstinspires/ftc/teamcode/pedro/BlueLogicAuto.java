@@ -11,8 +11,9 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.TurretCode.Turret;
-import org.firstinspires.ftc.teamcode.TurretCode.TagCamera;
 import org.firstinspires.ftc.teamcode.TurretCode.TurretAutoLogic;
+import org.firstinspires.ftc.teamcode.localization.PinpointOdometry;
+import org.firstinspires.ftc.teamcode.localization.TagCamera;
 
 import static com.pedropathing.api.Paths.curve;
 import static com.pedropathing.api.Paths.line;
@@ -62,6 +63,7 @@ public class BlueLogicAuto extends OpMode {
 
     // ---------- hardware ----------
     private TagCamera stationaryCam, turretCam;             // stationary = distance, turret = aim
+    private final PinpointOdometry odometry = PinpointOdometry.forExternalPose();
     private final Turret nectar = Turret.nectar();
     private final Turret pollen = Turret.pollen();
     private final TurretAutoLogic feeder = new TurretAutoLogic();
@@ -115,10 +117,24 @@ public class BlueLogicAuto extends OpMode {
         follower = Constants.create(hardwareMap);
         follower.setPose(startPose); // where the robot is placed at the start of the match
 
-        stationaryCam = TagCamera.init(hardwareMap, "stationaryHusky");
-        turretCam = TagCamera.init(hardwareMap, "turretHusky");
-        nectar.init(hardwareMap, stationaryCam, turretCam);
-        pollen.init(hardwareMap, stationaryCam, null);   // Pollen has no aim camera
+        Turret.clearSavedTurretZeros();
+        turretCam = TagCamera.tryInit(hardwareMap, "turretHusky");
+        stationaryCam = TagCamera.tryInit(hardwareMap, "stationaryHusky");
+        if (stationaryCam == null) {
+            stationaryCam = turretCam;                   // fall back to turret camera if stationaryHusky removed
+        }
+        nectar.init(hardwareMap, stationaryCam, turretCam, false);
+        pollen.init(hardwareMap, stationaryCam, null, false);   // Pollen has no aim camera
+        pollen.setMasterTurret(nectar);
+        odometry.setTargetByAlliance(ALLIANCE, 2);
+        odometry.updateExternalPose(
+                follower.pose().x(),
+                follower.pose().y(),
+                Math.toDegrees(follower.pose().heading()));
+        nectar.setOdometry(odometry);
+        pollen.setOdometry(odometry);
+        nectar.setOdometryPrimary(false);
+        pollen.setOdometryPrimary(false);
         feeder.init(hardwareMap);
 
         intakeMotor = hardwareMap.get(DcMotor.class, "intakeMotor");
@@ -131,7 +147,7 @@ public class BlueLogicAuto extends OpMode {
     public void init_loop() {
         follower.update();
         telemetry.addData("Alliance", ALLIANCE.toUpperCase());
-        telemetry.addData("Encoder Src", Constants.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports (Fallback)");
+        telemetry.addData("Encoder Src", "OctoQuad (I2C)");
         telemetry.addData("Pose", "X: %.1f, Y: %.1f, Heading: %.1f deg",
                 follower.pose().x(), follower.pose().y(), Math.toDegrees(follower.pose().heading()));
         telemetry.addLine("Ready. Press PLAY.");
@@ -142,7 +158,14 @@ public class BlueLogicAuto extends OpMode {
     public void start() {
         matchTimer.reset();
         Constants.resetPodEncoders(); // Zero pods to their straightened positions on PLAY
+        nectar.resetTurretAtStartAngle(true);
+        pollen.resetTurretAtStartAngle(true);
         hiveTwoTipped = false;
+        odometry.resetVelocityTracking();
+        odometry.updateExternalPose(
+                follower.pose().x(),
+                follower.pose().y(),
+                Math.toDegrees(follower.pose().heading()));
         setState(State.DRIVE_TO_FACE_GARDEN); // start the first step
     }
 
@@ -150,11 +173,19 @@ public class BlueLogicAuto extends OpMode {
     public void loop() {
         // Everything that must run every loop: the follower, the cameras, the turrets, the feeder.
         follower.update();
-        stationaryCam.update();
-        turretCam.update();
+        double poseX = follower.pose().x();
+        double poseY = follower.pose().y();
+        double poseHeadingDeg = Math.toDegrees(follower.pose().heading());
+        PinpointOdometry.saveFieldPose(poseX, poseY, poseHeadingDeg);
+        odometry.updateExternalPose(poseX, poseY, poseHeadingDeg);
+        if (turretCam != null) {
+            turretCam.update();
+        }
+        if (stationaryCam != null && stationaryCam != turretCam) {
+            stationaryCam.update();
+        }
         nectar.update(ALLIANCE);
         pollen.update(ALLIANCE);
-        pollen.setTurretAngle(nectar.getTurretDeg());
         feeder.update(turretsReady());
 
         switch (state) {
@@ -226,7 +257,7 @@ public class BlueLogicAuto extends OpMode {
                 } else if (nectar.getClusterName() != null) {
                     setState(State.AIM_FOURTH_ALT);
                 } else if (stateTimer.seconds() >= CHECK_HIVE_TIMEOUT) {
-                    // Both Hive 2 and Hive 3 are tipped -> park immediately
+                    // Both Hive 2 and Hive 1 are tipped -> park immediately
                     setState(State.DRIVE_TO_LINE_UP_PARK);
                 }
                 break;
@@ -381,6 +412,7 @@ public class BlueLogicAuto extends OpMode {
                 intakeMotor.setPower(INTAKE_POWER);          // keep running intake to collect
                 break;
             case DRIVE_TO_SECOND_SHOT:
+                odometry.setTargetByAlliance(ALLIANCE, 2);
                 intakeMotor.setPower(0);
                 follower.follow(toSecondShot);
                 break;
@@ -394,10 +426,12 @@ public class BlueLogicAuto extends OpMode {
                 intakeMotor.setPower(INTAKE_POWER);          // run intake at flower one
                 break;
             case DRIVE_TO_THIRD_SHOT:
+                odometry.setTargetByAlliance(ALLIANCE, 2);
                 intakeMotor.setPower(0);
                 follower.follow(toThirdShot);
                 break;
             case DRIVE_TO_THIRD_SHOT_DIRECT:
+                odometry.setTargetByAlliance(ALLIANCE, 2);
                 intakeMotor.setPower(0);
                 setFlywheels(false);
                 follower.follow(toThirdShotDirect);
@@ -413,10 +447,12 @@ public class BlueLogicAuto extends OpMode {
                 follower.follow(toFlowerTwoFromFourth);
                 break;
             case DRIVE_TO_FOURTH_SHOT:
+                odometry.setTargetByAlliance(ALLIANCE, 1);
                 intakeMotor.setPower(0);
                 follower.follow(toFourthShot);
                 break;
             case DRIVE_TO_FOURTH_SHOT_DIRECT:
+                odometry.setTargetByAlliance(ALLIANCE, 1);
                 intakeMotor.setPower(0);
                 setFlywheels(false);
                 follower.follow(toFourthShotDirect);
@@ -493,7 +529,7 @@ public class BlueLogicAuto extends OpMode {
         toFourthShotDirect = bezier(otherSideShootThirdVolley, shootFourthVolley, 83.5, 66.0)
                 .linear(otherSideShootThirdVolley, shootFourthVolley);
 
-        // Direct return path from Shoot Tip 3 back to Shoot Tip 2 (if Hive 3 is tipped)
+        // Direct return path from Shoot Tip 3 back to Shoot Tip 2 (if Hive 1 is tipped)
         toThirdShotDirect = bezier(shootFourthVolley, otherSideShootThirdVolley, 83.5, 66.0)
                 .linear(shootFourthVolley, otherSideShootThirdVolley);
 

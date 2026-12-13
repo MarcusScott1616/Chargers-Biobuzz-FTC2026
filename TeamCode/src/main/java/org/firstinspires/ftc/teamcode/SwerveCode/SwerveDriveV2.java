@@ -94,13 +94,6 @@ public class SwerveDriveV2 {
     public static boolean SERVO_REVERSED = false;
 
     // ==================== OctoQuad Configuration ====================
-    // Set USE_OCTOQUAD to true once you have the OctoQuad wired and configured.
-    // When false, encoders are read from Control Hub motor encoder ports (the current setup).
-    // When true, encoders are read from the OctoQuad I2C board.
-
-    /** Set to true to read steering encoders from an OctoQuad instead of motor encoder ports. */
-    public static boolean USE_OCTOQUAD = true;
-
     /** Hardware name of the OctoQuad in the robot configuration (I2C device). */
     public static String OCTOQUAD_NAME = "octoquad";
 
@@ -109,29 +102,15 @@ public class SwerveDriveV2 {
     public static int BLUE_ENCODER_CHANNEL = 1;
     public static int GREEN_ENCODER_CHANNEL = 2;
     public static int YELLOW_ENCODER_CHANNEL = 3;
+    public static int NECTAR_ENCODER_CHANNEL = 4;
+    public static int POLLEN_ENCODER_CHANNEL = 5;
 
     // ==================== Encoder Abstraction ====================
 
-    /** Interface for reading steering encoder ticks, regardless of source (motor port or OctoQuad). */
+    /** Interface for reading steering encoder ticks from the OctoQuad. */
     public interface SteeringEncoder {
         /** Returns the current raw tick count. */
         int getPosition();
-    }
-
-    /** Reads encoder ticks from a Control Hub / Expansion Hub motor encoder port. */
-    public static class MotorPortEncoder implements SteeringEncoder {
-        private final DcMotor motor;
-        public MotorPortEncoder(DcMotor motor) {
-            this.motor = motor;
-            if (motor != null) {
-                motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-            }
-        }
-        @Override public int getPosition() {
-            return motor != null ? motor.getCurrentPosition() : 0;
-        }
-        /** Exposes the underlying DcMotor for SwerveSim physics. */
-        public DcMotor getMotor() { return motor; }
     }
 
     /** Reads encoder ticks from a single channel on an OctoQuad I2C encoder board. */
@@ -143,6 +122,24 @@ public class SwerveDriveV2 {
             this.channel = channel;
         }
         @Override public int getPosition() { return octoquad.readSinglePosition_Caching(channel); }
+    }
+
+    /** Looks up the OctoQuad I2C board and enables AUTO caching mode. */
+    public static OctoQuad initOctoQuad(HardwareMap hMap) {
+        OctoQuad octoquad = hMap.get(OctoQuad.class, OCTOQUAD_NAME);
+        octoquad.setCachingMode(OctoQuad.CachingMode.AUTO);
+        return octoquad;
+    }
+
+    /** Creates the 4 OctoQuad encoders in module order: {red, blue, green, yellow}. */
+    public static SteeringEncoder[] createOctoQuadEncoders(HardwareMap hMap) {
+        OctoQuad octoquad = initOctoQuad(hMap);
+        return new SteeringEncoder[]{
+                new OctoQuadEncoder(octoquad, RED_ENCODER_CHANNEL),
+                new OctoQuadEncoder(octoquad, BLUE_ENCODER_CHANNEL),
+                new OctoQuadEncoder(octoquad, GREEN_ENCODER_CHANNEL),
+                new OctoQuadEncoder(octoquad, YELLOW_ENCODER_CHANNEL)
+        };
     }
 
     /** One corner of the drivetrain: a steering CRServo, a drive motor, and a steering encoder. */
@@ -465,7 +462,6 @@ public class SwerveDriveV2 {
     private IMU imu;
     private GoBildaPinpointDriver pinpoint;
     private double yawOffsetRad = 0.0;
-    private boolean usingOctoQuad = false;
 
     public void init(HardwareMap hMap) {
         // Enable Lynx bulk caching mode across all REV Hubs for ~6x faster loop speeds (~8ms)
@@ -499,51 +495,29 @@ public class SwerveDriveV2 {
 
         double halfL = WheelbaseLength / 2.0, halfW = WheelbaseWidth / 2.0;
 
-        // Build encoder sources: OctoQuad (I2C) or motor encoder ports
-        SteeringEncoder redEnc = null, blueEnc = null, greenEnc = null, yellowEnc = null;
-        usingOctoQuad = false;
-        if (USE_OCTOQUAD) {
-            try {
-                OctoQuad oq = hMap.get(OctoQuad.class, OCTOQUAD_NAME);
-                oq.setCachingMode(OctoQuad.CachingMode.AUTO);
-                redEnc    = new OctoQuadEncoder(oq, RED_ENCODER_CHANNEL);
-                blueEnc   = new OctoQuadEncoder(oq, BLUE_ENCODER_CHANNEL);
-                greenEnc  = new OctoQuadEncoder(oq, GREEN_ENCODER_CHANNEL);
-                yellowEnc = new OctoQuadEncoder(oq, YELLOW_ENCODER_CHANNEL);
-                usingOctoQuad = true;
-            } catch (Exception ignored) {
-                // If OctoQuad is not configured or found, gracefully fall back to motor encoder ports
-                usingOctoQuad = false;
-            }
-        }
-
-        if (redEnc == null) {
-            redEnc    = new MotorPortEncoder(hMap.tryGet(DcMotor.class, "redServoEncoder"));
-            blueEnc   = new MotorPortEncoder(hMap.tryGet(DcMotor.class, "blueServoEncoder"));
-            greenEnc  = new MotorPortEncoder(hMap.tryGet(DcMotor.class, "greenServoEncoder"));
-            yellowEnc = new MotorPortEncoder(hMap.tryGet(DcMotor.class, "yellowServoEncoder"));
-        }
+        // Read all four steering encoders from the OctoQuad I2C board
+        SteeringEncoder[] encs = createOctoQuadEncoders(hMap);
 
         modules = new Module[]{
                 new Module("red",
                         hMap.get(CRServo.class, "redServo"),
                         hMap.get(DcMotor.class, "redMotor"),
-                        redEnc,
+                        encs[0],
                         -halfW,  halfL, Math.toRadians(RED_OFFSET_DEG),    ENCODER_REVERSED ^ RED_ENCODER_REVERSED),
                 new Module("blue",
                         hMap.get(CRServo.class, "blueServo"),
                         hMap.get(DcMotor.class, "blueMotor"),
-                        blueEnc,
+                        encs[1],
                          halfW,  halfL, Math.toRadians(BLUE_OFFSET_DEG),   ENCODER_REVERSED ^ BLUE_ENCODER_REVERSED),
                 new Module("green",
                         hMap.get(CRServo.class, "greenServo"),
                         hMap.get(DcMotor.class, "greenMotor"),
-                        greenEnc,
+                        encs[2],
                         -halfW, -halfL, Math.toRadians(GREEN_OFFSET_DEG),  ENCODER_REVERSED ^ GREEN_ENCODER_REVERSED),
                 new Module("yellow",
                         hMap.get(CRServo.class, "yellowServo"),
                         hMap.get(DcMotor.class, "yellowMotor"),
-                        yellowEnc,
+                        encs[3],
                          halfW, -halfL, Math.toRadians(YELLOW_OFFSET_DEG), ENCODER_REVERSED ^ YELLOW_ENCODER_REVERSED),
         };
 
@@ -597,11 +571,6 @@ public class SwerveDriveV2 {
     /** True if currently using the goBILDA Pinpoint IMU for heading. */
     public boolean isUsingPinpoint() {
         return pinpoint != null;
-    }
-
-    /** True if steering encoders are currently being read from an OctoQuad I2C board. */
-    public boolean isUsingOctoQuad() {
-        return usingOctoQuad;
     }
 
     /** Safely reads Pinpoint yaw in radians, returning NaN if Pinpoint is unavailable or calibrating. */

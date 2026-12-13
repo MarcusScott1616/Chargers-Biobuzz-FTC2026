@@ -27,10 +27,15 @@ import java.util.List;
 public class Constants {
 
     // Odometry pod offsets. Pinpoint takes doubles, so these are doubles too.
-    public static double xOffset = 4; //Odometry pods.
+    public static double xOffset = 114.3; //Odometry pods.
     // Distance from Center point in mm. To the Left would be positive for X offset
-    public static double yOffset = 4; //Odometry pods.
+    public static double yOffset = 196.85; //Odometry pods.
     // Distance from Center point in mm. To the Front would be positive for Y offset.
+
+    public static GoBildaPinpointDriver.EncoderDirection xPodDirection =
+            GoBildaPinpointDriver.EncoderDirection.FORWARD;
+    public static GoBildaPinpointDriver.EncoderDirection yPodDirection =
+            GoBildaPinpointDriver.EncoderDirection.REVERSED;
 
     // Note: ThroughBoreCoaxialPod now steers using TwoZoneSwerveDrive's Two-Zone Approach controller
     // (turnController PID below is kept only to satisfy CoaxialPodConfig).
@@ -117,16 +122,7 @@ public class Constants {
             }
         } catch (Exception ignored) {}
 
-        OctoQuad octoquad = null;
-        if (SwerveDriveV2.USE_OCTOQUAD) {
-            try {
-                octoquad = h.get(OctoQuad.class, SwerveDriveV2.OCTOQUAD_NAME);
-                octoquad.setCachingMode(OctoQuad.CachingMode.AUTO);
-            } catch (Exception ignored) {
-                // OctoQuad not configured or found; fall back to Control Hub motor encoder ports
-                octoquad = null;
-            }
-        }
+        OctoQuad octoquad = SwerveDriveV2.initOctoQuad(h);
 
         yellow = new ThroughBoreCoaxialPod(h, yellowPod, octoquad, SwerveDriveV2.YELLOW_ENCODER_CHANNEL);
         red    = new ThroughBoreCoaxialPod(h, redPod,    octoquad, SwerveDriveV2.RED_ENCODER_CHANNEL);
@@ -135,11 +131,6 @@ public class Constants {
 
         return new Follower(new PinpointLocalizer(h, pinpointConfig), new Swerve(h, driveConfig,
                 blue, yellow, green, red), new Foresight(foresightConfig));
-    }
-
-    /** True if autonomous pods are currently reading steering encoders from an OctoQuad. */
-    public static boolean isUsingOctoQuad() {
-        return yellow != null && yellow.isUsingOctoQuad();
     }
 
     /**
@@ -168,8 +159,8 @@ public class Constants {
     public static PinpointConfig pinpointConfig = new PinpointConfig(
             c -> {
                 c.name.set("pinpoint"); // must match the device name in the Robot Configuration
-                c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
-                c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
+                c.xPodDirection.set(xPodDirection);
+                c.yPodDirection.set(yPodDirection);
                 c.xPodOffset.set(xOffset);
                 c.yPodOffset.set(yOffset);
                 c.offsetUnits.set(DistanceUnit.MM); // the offsets above are in mm

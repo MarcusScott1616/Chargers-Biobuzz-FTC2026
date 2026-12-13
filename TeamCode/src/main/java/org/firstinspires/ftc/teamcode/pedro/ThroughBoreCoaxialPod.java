@@ -18,7 +18,7 @@ import java.util.Map;
 
 /**
  * ThroughBoreCoaxialPod is an implementation of `SwervePod` for Pedro Pathing
- * that reads REV Through-Bore encoders (OctoQuad or motor ports) and steers using
+ * that reads REV Through-Bore encoders via OctoQuad and steers using
  * TwoZoneSwerveDrive's overshoot-proof Two-Zone Approach controller.
  */
 public class ThroughBoreCoaxialPod implements SwervePod {
@@ -29,7 +29,6 @@ public class ThroughBoreCoaxialPod implements SwervePod {
 
     private final String name;
     private final SwerveDriveV2.SteeringEncoder turnEncoder;
-    private final boolean usingOctoQuad;
     private final CRServo turnServo;
     private final DcMotorEx driveMotor;
     private final CoaxialPodConfig config;
@@ -40,10 +39,6 @@ public class ThroughBoreCoaxialPod implements SwervePod {
     private double lastTurnPower = Double.NaN;
     private boolean pwmEnabled = true;
 
-    public ThroughBoreCoaxialPod(HardwareMap hardwareMap, CoaxialPodConfig config) {
-        this(hardwareMap, config, null, -1);
-    }
-
     public ThroughBoreCoaxialPod(HardwareMap hardwareMap, CoaxialPodConfig config,
                                  OctoQuad octoquad, int octoquadChannel) {
         this.config = config;
@@ -51,15 +46,7 @@ public class ThroughBoreCoaxialPod implements SwervePod {
 
         this.driveMotor = hardwareMap.get(DcMotorEx.class, config.motorName.get());
         this.turnServo = hardwareMap.get(CRServo.class, config.servoName.get());
-
-        if (octoquad != null && octoquadChannel >= 0) {
-            this.turnEncoder = new SwerveDriveV2.OctoQuadEncoder(octoquad, octoquadChannel);
-            this.usingOctoQuad = true;
-        } else {
-            this.turnEncoder = new SwerveDriveV2.MotorPortEncoder(
-                    hardwareMap.get(DcMotor.class, config.servoEncoderName.get()));
-            this.usingOctoQuad = false;
-        }
+        this.turnEncoder = new SwerveDriveV2.OctoQuadEncoder(octoquad, octoquadChannel);
 
         // Software zero offset
         this.zeroOffsetTicks = this.turnEncoder.getPosition();
@@ -71,10 +58,6 @@ public class ThroughBoreCoaxialPod implements SwervePod {
 
         // Keep servo unpowered on init so pods can be aligned freely by hand
         disablePwm();
-    }
-
-    public boolean isUsingOctoQuad() {
-        return usingOctoQuad;
     }
 
     /** Enables PWM output on this pod's steering servo if currently disabled. */

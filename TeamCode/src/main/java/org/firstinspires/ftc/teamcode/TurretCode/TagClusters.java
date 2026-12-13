@@ -25,10 +25,10 @@ public class TagClusters {
     // Check tagIDs in each cluster. These numbers are placeholders - change them to the
     // IDs HuskyLens reports (run HuskyTest to check).
     public static final Cluster[] CLUSTERS = {
-            new Cluster("blue 1", 1, 2, 3, 4),
-            new Cluster("blue 2",  5, 6, 7, 8),
-            new Cluster("red 1",    9, 10, 11, 12),
-            new Cluster("red 2",  13, 14, 15, 16),
+            new Cluster("blue 1",  5,  6,  7,  8),
+            new Cluster("blue 2",  9, 10, 11, 12),
+            new Cluster("red 1",  13, 14, 15, 16), // confirm in HuskyTest: red 1 (13-16) vs red 2 (1-4)
+            new Cluster("red 2",   1,  2,  3,  4),
     };
 
     // TUNE: how many tags from a cluster must be visible before we call it "found".

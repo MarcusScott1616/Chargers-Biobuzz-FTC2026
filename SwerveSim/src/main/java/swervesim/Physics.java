@@ -1,5 +1,6 @@
 package swervesim;
 
+import com.qualcomm.hardware.digitalchickenlabs.OctoQuad;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.HardwareMap;
@@ -76,6 +77,8 @@ public class Physics {
     }
 
     public final Module[] modules;
+    private final OctoQuad octoquad;
+    private final int[] encoderChannels;
     private final IMU imu;
     private final double halfDiagonal;
 
@@ -98,6 +101,13 @@ public class Physics {
                 new Module("yellow", new Color(225, 180, 0),   hw2, -hl, hw.get(CRServo.class, "yellowServo"), hw.get(DcMotor.class, "yellowMotor"), hw.get(DcMotor.class, "yellowServoEncoder")),
         };
         imu = hw.get(IMU.class, "imu");
+        octoquad = hw.get(OctoQuad.class, SwerveDriveV2.OCTOQUAD_NAME);
+        encoderChannels = new int[]{
+                SwerveDriveV2.RED_ENCODER_CHANNEL,
+                SwerveDriveV2.BLUE_ENCODER_CHANNEL,
+                SwerveDriveV2.GREEN_ENCODER_CHANNEL,
+                SwerveDriveV2.YELLOW_ENCODER_CHANNEL
+        };
         halfDiagonal = Math.hypot(hl, hw2);
         reset();
     }
@@ -109,6 +119,9 @@ public class Physics {
         heading = 0;
         trail.clear();
         imu.simSetHeading(heading);
+        if (octoquad != null) {
+            octoquad.resetAllPositions();
+        }
         if (modules != null) {
             for (Module m : modules) {
                 m.currentAngleRad = 0;
@@ -125,7 +138,8 @@ public class Physics {
         // written at the SERVO rate: ENCODER_TICKS_PER_REV ticks per servo revolution.
         // SwerveDriveV2 accounts for gear ratio when converting ticks -> pod angle.
         double maxTurnSpeedRad = Math.toRadians(SERVO_SPEED_DEG_PER_SEC);
-        for (Module m : modules) {
+        for (int i = 0; i < modules.length; i++) {
+            Module m = modules[i];
             double servoPower = m.servo.getPower();
             if (m.servo.getDirection() == CRServo.Direction.REVERSE) servoPower = -servoPower;
             if (PHYSICAL_STEER_INVERTED) servoPower = -servoPower;
@@ -142,6 +156,9 @@ public class Physics {
                 ticks = -ticks; // Real encoders count CCW+, so CW (+angle) decreases raw ticks
             }
             m.encoder.setCurrentPosition(ticks);
+            if (octoquad != null) {
+                octoquad.setSimulatedPosition(encoderChannels[i], ticks);
+            }
 
             double speed = m.wheelPower() * MAX_WHEEL_SPEED;
             m.vx = speed * Math.sin(m.currentAngleRad);

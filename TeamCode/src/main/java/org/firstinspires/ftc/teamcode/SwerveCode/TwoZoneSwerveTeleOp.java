@@ -26,7 +26,7 @@ public class TwoZoneSwerveTeleOp extends OpMode {
         telemetry.addLine("Two-Zone Swerve TeleOp Ready (Start Speed: 80%)");
         telemetry.addLine("D-Pad: Up=100% Down=60% Left=-5% Right=+5%");
         telemetry.addLine("Back/Guide: Reset Field-Centric Yaw | Start: Re-zero Encoders");
-        telemetry.addData("Encoder Source", swerveDrive.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports");
+        telemetry.addData("Encoder Source", "OctoQuad (I2C)");
         telemetry.addData("IMU Source", swerveDrive.isUsingPinpoint() ? "Pinpoint IMU" : "REV Hub IMU");
         telemetry.update();
     }
@@ -63,7 +63,7 @@ public class TwoZoneSwerveTeleOp extends OpMode {
         telemetry.addData("Heading", "%.1f° (IMU: %s)",
                 Math.toDegrees(swerveDrive.getHeadingRad()),
                 swerveDrive.isUsingPinpoint() ? "Pinpoint" : "REV Hub");
-        telemetry.addData("Encoder Src", swerveDrive.isUsingOctoQuad() ? "OctoQuad (I2C)" : "Motor Ports");
+        telemetry.addData("Encoder Src", "OctoQuad (I2C)");
         telemetry.addData("Zone Config", "SlowZone:%.0f° Creep:%.2f Approach:%.2f Fast:%.2f",
                 TwoZoneSwerveDrive.SLOW_ZONE_DEG, TwoZoneSwerveDrive.CREEP_POWER,
                 TwoZoneSwerveDrive.APPROACH_POWER, TwoZoneSwerveDrive.FAST_TURN_POWER);
