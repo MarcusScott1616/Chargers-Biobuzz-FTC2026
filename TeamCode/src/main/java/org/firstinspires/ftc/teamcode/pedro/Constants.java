@@ -6,6 +6,7 @@ import com.pedropathing.controllers.Controller;
 import com.pedropathing.drivetrain.Drivetrain;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.localization.Localizer;
+import com.pedropathing.math.Matrix;
 import com.pedropathing.math.Vector2D;
 import com.pedropathing.revhub.drivetrains.CoaxialPod;
 import com.pedropathing.revhub.drivetrains.CoaxialPodConfig;
@@ -22,6 +23,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.SwerveCode.SwerveDriveV2;
+import org.firstinspires.ftc.teamcode.SwerveCode.TwoZoneSwerveDrive;
 import java.util.List;
 
 public class Constants {
@@ -50,8 +52,9 @@ public class Constants {
                 c.driveDirection.set(DcMotorSimple.Direction.FORWARD);
                 c.servoDirection.set(CRServo.Direction.FORWARD);
 
-                c.angleOffsetRad.set(Math.toRadians(0));
-                c.podOffset.set(Vector2D.cartesian(-8.75, -8.25)); // Back-Right (-x, -y in Pedro frame)
+                c.angleOffsetRad.set(Math.toRadians(SwerveDriveV2.YELLOW_OFFSET_DEG));
+                // Pedro Swerve.computePodPowers expects (+forward, +right)
+                c.podOffset.set(Vector2D.cartesian(-8.75, 8.25)); // Back-Right (-fwd, +right)
             }
     );
 
@@ -66,8 +69,9 @@ public class Constants {
                 c.driveDirection.set(DcMotorSimple.Direction.FORWARD);
                 c.servoDirection.set(CRServo.Direction.FORWARD);
 
-                c.angleOffsetRad.set(Math.toRadians(0));
-                c.podOffset.set(Vector2D.cartesian(8.75, 8.25)); // Front-Left (+x, +y in Pedro frame)
+                c.angleOffsetRad.set(Math.toRadians(SwerveDriveV2.RED_OFFSET_DEG));
+                // Pedro Swerve.computePodPowers expects (+forward, +right)
+                c.podOffset.set(Vector2D.cartesian(8.75, -8.25)); // Front-Left (+fwd, -right)
             }
     );
 
@@ -82,8 +86,9 @@ public class Constants {
                 c.driveDirection.set(DcMotorSimple.Direction.FORWARD);
                 c.servoDirection.set(CRServo.Direction.FORWARD);
 
-                c.angleOffsetRad.set(Math.toRadians(0));
-                c.podOffset.set(Vector2D.cartesian(8.75, -8.25)); // Front-Right (+x, -y in Pedro frame)
+                c.angleOffsetRad.set(Math.toRadians(SwerveDriveV2.BLUE_OFFSET_DEG));
+                // Pedro Swerve.computePodPowers expects (+forward, +right)
+                c.podOffset.set(Vector2D.cartesian(8.75, 8.25)); // Front-Right (+fwd, +right)
             }
     );
 
@@ -98,14 +103,16 @@ public class Constants {
                 c.driveDirection.set(DcMotorSimple.Direction.FORWARD);
                 c.servoDirection.set(CRServo.Direction.FORWARD);
 
-                c.angleOffsetRad.set(Math.toRadians(0));
-                c.podOffset.set(Vector2D.cartesian(-8.75, 8.25)); // Back-Left (-x, +y in Pedro frame)
+                c.angleOffsetRad.set(Math.toRadians(SwerveDriveV2.GREEN_OFFSET_DEG));
+                // Pedro Swerve.computePodPowers expects (+forward, +right)
+                c.podOffset.set(Vector2D.cartesian(-8.75, -8.25)); // Back-Left (-fwd, -right)
             }
     );
 
     public static SwerveConfig driveConfig = new SwerveConfig(
             c -> {
-                c.zeroPowerBehavior.set(SwerveConfig.ZeroPowerBehavior.X_LOCK);
+                // IGNORE_ANGLE_CHANGES avoids revhub-3.0.1's X_LOCK bug where turn==0 collapses pod angles to 0 deg
+                c.zeroPowerBehavior.set(SwerveConfig.ZeroPowerBehavior.IGNORE_ANGLE_CHANGES);
                 c.manualBrakeMode.set(true);
                 c.voltageCompensation.set(false);
             }
@@ -133,25 +140,117 @@ public class Constants {
                 blue, yellow, green, red), new Foresight(foresightConfig));
     }
 
+    private static ThroughBoreCoaxialPod[] allPods() {
+        return new ThroughBoreCoaxialPod[]{yellow, red, blue, green};
+    }
+
     /**
-     * Re-zeros all four pod encoders and enables servo PWM. Call on start() so that any
-     * straightening of the wheels during init/init_loop is captured as the true zero position.
+     * Re-zeros all four pod encoders, enables servo PWM, and saves the 0-deg tick counts for
+     * TeleOp handoff so Auto pod turns never corrupt TeleOp steering alignment.
      */
     public static void resetPodEncoders() {
-        if (yellow != null) { yellow.resetEncoder(); yellow.enablePwm(); }
-        if (red    != null) { red.resetEncoder();    red.enablePwm(); }
-        if (blue   != null) { blue.resetEncoder();   blue.enablePwm(); }
-        if (green  != null) { green.resetEncoder();  green.enablePwm(); }
+        TwoZoneSwerveDrive.clearSavedPodZeros();
+        for (ThroughBoreCoaxialPod pod : allPods()) {
+            if (pod != null) {
+                pod.resetEncoder();
+                pod.enablePwm();
+                TwoZoneSwerveDrive.savePodZero(pod.name(), pod.getZeroOffsetTicks());
+            }
+        }
+    }
+
+    /** Resets pod flip hysteresis and enters FLOAT + straight-align override before aligning to 0 deg. */
+    public static void prepareAlignPodsStraight() {
+        for (ThroughBoreCoaxialPod pod : allPods()) {
+            if (pod != null) {
+                pod.prepareAlignStraight();
+            }
+        }
+    }
+
+    /** Releases straight-align override so Pedro Follower regains full pod control. */
+    public static void releasePodAlignOverride() {
+        for (ThroughBoreCoaxialPod pod : allPods()) {
+            if (pod != null) {
+                pod.releaseAlignOverride();
+            }
+        }
+    }
+
+    /** Gently steers all four Pedro pods back to 0-deg straight ahead with 0 drive power. */
+    public static void alignPodsStraight() {
+        rollPodsStraight(0.0);
+    }
+
+    /** Steers all four Pedro pods to 0 deg while rolling at {@code drivePower} to un-scrub tile friction. */
+    public static void rollPodsStraight(double drivePower) {
+        for (ThroughBoreCoaxialPod pod : allPods()) {
+            if (pod != null) {
+                pod.steerStraightForwardWithDrive(drivePower);
+            }
+        }
+    }
+
+    /** Sets drive motors on all four Pedro pods to BRAKE once parked and straight-aligned. */
+    public static void setPodsToBrake() {
+        for (ThroughBoreCoaxialPod pod : allPods()) {
+            if (pod != null) {
+                pod.setMotorToBreak();
+                pod.setMotorPower(0.0);
+            }
+        }
+    }
+
+    /** True when all configured Pedro pods have settled straight forward. */
+    public static boolean arePodsAlignedStraight() {
+        for (ThroughBoreCoaxialPod pod : allPods()) {
+            if (pod != null && !pod.isSteerSettled()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** True when all configured Pedro pods are within {@code maxDeg} of 0 deg straight forward. */
+    public static boolean arePodsWithinDeg(double maxDeg) {
+        for (ThroughBoreCoaxialPod pod : allPods()) {
+            if (pod != null && !pod.isWithinStraightDeg(maxDeg)) {
+                return false;
+            }
+        }
+        return true;
     }
     public static ForesightConfig foresightConfig = new ForesightConfig(
             c -> {
+                // Path completion constraints
                 c.parametricTConstraint.set(0.025);
                 c.velocityConstraint.set(0.1);
                 c.translationalConstraint.set(0.1);
                 c.headingConstraint.set(0.007);
                 c.timeoutConstraint.set(100.0);
-                // Other Foresight constants...
+
+                // Required feedback & feedforward controllers
+                c.headingFeedback.set(Controller.pid(1.0, 0.0, 0.08));
+                c.forwardTranslational.set(Controller.pid(0.06, 0.0, 0.005));
+                c.strafeTranslational.set(Controller.pid(0.06, 0.0, 0.005));
+                c.brake.set(Controller.proportionalFeedforward(1.0 / 60.0));
+                c.coast.set(Controller.proportionalFeedforward(1.0 / 60.0));
+
+                // Speed & braking limits: cap Auto at 80% speed and give enough braking torque to avoid wall hits
+                c.maxPathSpeed.set(0.80);
+                c.maxVelocityConstraint.set(45.0);
+                c.maxBrakingPower.set(0.65);
+
+                // Required braking & kinematics model (positive values prevent divide-by-zero in Foresight)
+                c.linearBrakeCoefficients.set(Matrix.diag(0.12, 0.12));
+                c.quadraticBrakeCoefficients.set(Matrix.diag(0.002, 0.002));
+                c.headingBrakeCoefficients.set(Vector2D.cartesian(0.08, 0.005));
+                c.maxAchievableForwardVelocity.set(60.0);
+                c.maxAchievableStrafeVelocity.set(60.0);
+                c.naturalForwardDeceleration.set(22.0);
+                c.naturalStrafeDeceleration.set(22.0);
             }
+
     );
 
     // Odometry computer (goBILDA Pinpoint). Everything the Pinpoint needs is set here,

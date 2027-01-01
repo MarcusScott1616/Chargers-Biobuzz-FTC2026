@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.TurretCode;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import org.firstinspires.ftc.teamcode.localization.TagCamera;
@@ -30,12 +31,13 @@ import org.firstinspires.ftc.teamcode.localization.TagCamera;
  *   "turretHusky" - camera on the NECTAR turret. Gives both aim and distance.
  *   POLLEN shares distance from turretHusky and has no aim camera.
  */
+@Disabled
 @TeleOp(name = "Turret Test", group = "Turret")
 public class TurretTestTeleOp extends OpMode {
 
     private static final String DEFAULT_ALLIANCE = "blue";
 
-    private final Turret nectar = Turret.nectar();
+    private final Turret nectar = Turret.stationaryNectar();
     private final Turret pollen = Turret.pollen();
 
     private boolean tuningNectar = true;     // which turret the buttons change
@@ -56,9 +58,9 @@ public class TurretTestTeleOp extends OpMode {
         Turret.clearSavedTurretZeros();
         turretCam = TagCamera.init(hardwareMap, "turretHusky");
 
-        nectar.init(hardwareMap, turretCam, turretCam, false);
-        pollen.init(hardwareMap, turretCam, null, false);   // shares distance, no aim camera for Pollen
-        pollen.setMasterTurret(nectar);
+        pollen.init(hardwareMap, turretCam, turretCam, false); // turretHusky is mounted on Pollen
+        nectar.init(hardwareMap, turretCam, null, false);
+        nectar.setMasterTurret(pollen);
 
         telemetry.addLine("Turrets ready. Choose alliance: X = BLUE, A = RED");
     }
@@ -115,8 +117,8 @@ public class TurretTestTeleOp extends OpMode {
 
         // ----- read the camera ONCE, then run both turrets -----
         turretCam.update();
-        nectar.update(alliance);
         pollen.update(alliance);
+        nectar.update(alliance);
 
         // ----- screen -----
         telemetry.addData("Buttons change", tuningNectar

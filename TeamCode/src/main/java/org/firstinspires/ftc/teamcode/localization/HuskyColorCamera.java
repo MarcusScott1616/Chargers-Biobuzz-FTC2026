@@ -88,11 +88,36 @@ public class HuskyColorCamera {
      */
     public static HuskyColorCamera init(HardwareMap hardwareMap, String configName) {
         HuskyLens husky = hardwareMap.get(HuskyLens.class, configName);
-        if (!husky.knock()) {
+        boolean connected = false;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (husky.knock()) {
+                connected = true;
+                break;
+            }
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ignored) {}
+        }
+        if (!connected) {
             throw new RuntimeException("HuskyLens '" + configName + "' not responding! Check I2C wiring.");
         }
         husky.selectAlgorithm(HuskyLens.Algorithm.COLOR_RECOGNITION);
         return new HuskyColorCamera(husky);
+    }
+
+    /**
+     * Safely attempts to initialize a HuskyLens in COLOR_RECOGNITION mode;
+     * returns null if the device is not yet mounted/configured or unresponsive.
+     */
+    public static HuskyColorCamera tryInit(HardwareMap hardwareMap, String configName) {
+        try {
+            if (hardwareMap.tryGet(HuskyLens.class, configName) == null) {
+                return null;
+            }
+            return init(hardwareMap, configName);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     /**

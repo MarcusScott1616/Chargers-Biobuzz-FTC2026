@@ -6,6 +6,7 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.math.Vector2D;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.util.ElapsedTime;
@@ -40,6 +41,7 @@ import static com.pedropathing.api.Paths.line;
  * Coordinates are in inches, heading in degrees (PoseFactory.degrees()).
  */
 @Autonomous(name = "Red Logic Auto", group = "Autonomous")
+@Disabled
 public class RedLogicAuto extends OpMode {
 
     private static final String ALLIANCE = "red";
@@ -49,7 +51,7 @@ public class RedLogicAuto extends OpMode {
     private static final int SHOTS_PER_VOLLEY = 4;       // balls fed per SHOOT state. Match this to the real volley.
     private static final double INTAKE_SECONDS = 1.5;    // how long the intake runs at the flowers
     private static final double GARDEN_INTAKE_SECONDS = 1.0; // dwell time to collect balls at the garden
-    private static final double INTAKE_POWER = 1.0;      // intake motor power
+    private static final double INTAKE_POWER = 0.70;     // intake motor power (70%)
     private static final double MATCH_DURATION_SECONDS = 30.0;
     private static final double PARK_TIME_THRESHOLD    = 7.0; // Park if less than 7s remaining in match
     private static final double CHECK_HIVE_TIMEOUT     = 0.4; // Max seconds to wait for tag cluster before deciding tipped

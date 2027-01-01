@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.localization;
 
 import com.qualcomm.hardware.dfrobot.HuskyLens;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import org.firstinspires.ftc.teamcode.TurretCode.TagClusters;
@@ -15,6 +16,7 @@ import org.firstinspires.ftc.teamcode.TurretCode.TagClusters;
  *   "stationaryHusky" - fixed HuskyLens (distance to the HIVE)
  *   "turretHusky"     - HuskyLens on the turret (aiming)
  */
+@Disabled
 @TeleOp(name = "Husky Tag Test", group = "Turret")
 public class HuskyTest extends OpMode {
 

@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.localization;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
@@ -23,6 +24,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  *     and angular offset (txDeg, tyDeg).
  *   - Shows the prioritized target (Alliance Nectar if visible, else Pollen).
  */
+@Disabled
 @TeleOp(name = "Husky Color Test", group = "Vision")
 public class HuskyColorTest extends OpMode {
 

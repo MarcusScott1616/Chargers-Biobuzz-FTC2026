@@ -5,6 +5,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
+import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 /**
@@ -17,10 +18,13 @@ public class PinpointOdometry {
     private static final double MIN_VEL_DT_SEC = 0.004;
     private static final double MAX_VEL_DT_SEC = 0.25;
     private static final double MAX_VALID_SPEED_IN_PER_SEC = 200.0;
+    private static final double MAX_VALID_OMEGA_DEG_PER_SEC = 720.0;
     private static final double VELOCITY_EMA_ALPHA = 0.35;
+    private static final double OMEGA_EMA_ALPHA = 0.40;
     private static final double MIN_LEAD_SPEED_IN_PER_SEC = 2.0;
 
     private final GoBildaPinpointDriver pinpoint;
+    private GoBildaPinpointDriver.DeviceStatus lastStatus = GoBildaPinpointDriver.DeviceStatus.NOT_READY;
     private boolean lastUpdateOk = true;
 
     // Optional external pose source (e.g. Pedro Follower in Auto) when pinpoint == null
@@ -29,13 +33,15 @@ public class PinpointOdometry {
     private double extHeadingDeg = 0.0;
     private boolean extPoseValid = false;
 
-    // Smoothed field-centric velocity tracking (inches/sec)
+    // Smoothed field-centric velocity tracking (inches/sec & deg/sec)
     private long lastVelTimeNs = 0L;
     private boolean hasLastVelPose = false;
     private double lastVelXIn = 0.0;
     private double lastVelYIn = 0.0;
+    private double lastVelHeadingDeg = 0.0;
     private double velXInPerSec = 0.0;
     private double velYInPerSec = 0.0;
+    private double omegaDegPerSec = 0.0;
 
     // Shared Auto -> TeleOp pose handoff (in inches and degrees, matching Pedro field frame)
     private static boolean hasSavedAutoPose = false;
@@ -43,16 +49,24 @@ public class PinpointOdometry {
     private static double savedYInches = 0.0;
     private static double savedHeadingDeg = 0.0;
 
-    // Field Landmark coordinates (in inches, on the 144" x 144" FTC field).
-    // Hive 1 = near/downfield (starts UP); Hive 2 = far/upfield (starts DOWN).
-    public static double RED_HIVE_1_X = 45.0, RED_HIVE_1_Y = 43.0;
-    public static double RED_HIVE_2_X = 45.0, RED_HIVE_2_Y = 89.0;
-    public static double BLUE_HIVE_1_X = 96.5, BLUE_HIVE_1_Y = 43.0;
-    public static double BLUE_HIVE_2_X = 96.5, BLUE_HIVE_2_Y = 89.0;
+    // Field Landmark coordinates (delegated to FieldConstants for single source of truth).
+    public static final double FIELD_SIZE_IN = FieldConstants.FIELD_SIZE_IN;
+    public static double RED_HIVE_1_X = FieldConstants.RED_HIVE_1_X, RED_HIVE_1_Y = FieldConstants.RED_HIVE_1_Y;
+    public static double RED_HIVE_2_X = FieldConstants.RED_HIVE_2_X, RED_HIVE_2_Y = FieldConstants.RED_HIVE_2_Y;
+    public static double BLUE_HIVE_1_X = FieldConstants.BLUE_HIVE_1_X, BLUE_HIVE_1_Y = FieldConstants.BLUE_HIVE_1_Y;
+    public static double BLUE_HIVE_2_X = FieldConstants.BLUE_HIVE_2_X, BLUE_HIVE_2_Y = FieldConstants.BLUE_HIVE_2_Y;
+
+    // TUNE: Outer robot extents (inches from robot center to outer bumper / intake edge)
+    // Estimated from the 17.5" x 16.5" wheelbase + bumper/intake margin; refine by pushing
+    // into the top corner and measuring center-to-wall X/Y.
+    public static double ROBOT_FRONT_EXTENT_IN = 9.5;
+    public static double ROBOT_REAR_EXTENT_IN  = 9.0;
+    public static double ROBOT_LEFT_EXTENT_IN  = 9.0;
+    public static double ROBOT_RIGHT_EXTENT_IN = 9.0;
 
     // Default alliance start-tile poses when TeleOp starts standalone (without Auto beforehand)
-    public static final double BLUE_START_X_IN = 89.185, BLUE_START_Y_IN = 14.518, BLUE_START_HEADING_DEG = 90.0;
-    public static final double RED_START_X_IN  = 54.815, RED_START_Y_IN  = 14.518, RED_START_HEADING_DEG  = 90.0;
+    public static final double BLUE_START_X_IN = FieldConstants.BLUE_START_X_IN, BLUE_START_Y_IN = FieldConstants.BLUE_START_Y_IN, BLUE_START_HEADING_DEG = FieldConstants.BLUE_START_HEADING_DEG;
+    public static final double RED_START_X_IN  = FieldConstants.RED_START_X_IN,  RED_START_Y_IN  = FieldConstants.RED_START_Y_IN,  RED_START_HEADING_DEG  = FieldConstants.RED_START_HEADING_DEG;
 
     private double currentTargetX = RED_HIVE_1_X;
     private double currentTargetY = RED_HIVE_1_Y;
@@ -78,7 +92,9 @@ public class PinpointOdometry {
         driver.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
         driver.setEncoderDirections(Constants.xPodDirection, Constants.yPodDirection);
         driver.resetPosAndIMU();
-        return new PinpointOdometry(driver);
+        PinpointOdometry odo = new PinpointOdometry(driver);
+        odo.lastStatus = GoBildaPinpointDriver.DeviceStatus.CALIBRATING;
+        return odo;
     }
 
     /**
@@ -102,16 +118,19 @@ public class PinpointOdometry {
         }
         try {
             pinpoint.update();
+            lastStatus = pinpoint.getDeviceStatus();
             double x = getX();
             double y = getY();
             double h = getHeadingDeg();
-            lastUpdateOk = Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(h);
+            lastUpdateOk = (lastStatus == GoBildaPinpointDriver.DeviceStatus.READY)
+                    && Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(h);
             if (lastUpdateOk) {
-                updateVelocitySample(x, y);
+                updateVelocitySample(x, y, h);
             } else {
                 resetVelocityTracking();
             }
         } catch (Exception e) {
+            lastStatus = GoBildaPinpointDriver.DeviceStatus.FAULT_BAD_READ;
             lastUpdateOk = false;
             resetVelocityTracking();
         }
@@ -125,7 +144,7 @@ public class PinpointOdometry {
             extHeadingDeg = normalizeDegrees(headingDeg);
             extPoseValid = true;
             lastUpdateOk = true;
-            updateVelocitySample(extXIn, extYIn);
+            updateVelocitySample(extXIn, extYIn, extHeadingDeg);
         } else {
             extPoseValid = false;
             lastUpdateOk = false;
@@ -133,7 +152,7 @@ public class PinpointOdometry {
         }
     }
 
-    /** True when the latest reading succeeded and returned finite field coordinates. */
+    /** True when the latest reading succeeded, Pinpoint status is READY, and coordinates are finite. */
     public boolean isPoseValid() {
         try {
             if (pinpoint == null) {
@@ -143,6 +162,7 @@ public class PinpointOdometry {
                         && Double.isFinite(extHeadingDeg);
             }
             return lastUpdateOk
+                    && lastStatus == GoBildaPinpointDriver.DeviceStatus.READY
                     && Double.isFinite(getX())
                     && Double.isFinite(getY())
                     && Double.isFinite(getHeadingDeg());
@@ -151,11 +171,25 @@ public class PinpointOdometry {
         }
     }
 
-    private void updateVelocitySample(double xIn, double yIn) {
+    /** Returns the latest Pinpoint hardware DeviceStatus (or READY for external pose mode). */
+    public GoBildaPinpointDriver.DeviceStatus getDeviceStatus() {
+        return pinpoint != null ? lastStatus : GoBildaPinpointDriver.DeviceStatus.READY;
+    }
+
+    /** Human-readable Pinpoint hardware status string for Driver Station telemetry. */
+    public String getStatusLabel() {
+        if (pinpoint == null) {
+            return extPoseValid ? "EXTERNAL_OK" : "NOT CONFIGURED";
+        }
+        return lastStatus != null ? lastStatus.name() : "UNKNOWN";
+    }
+
+    private void updateVelocitySample(double xIn, double yIn, double headingDeg) {
         long nowNs = System.nanoTime();
         if (!hasLastVelPose) {
             lastVelXIn = xIn;
             lastVelYIn = yIn;
+            lastVelHeadingDeg = headingDeg;
             lastVelTimeNs = nowNs;
             hasLastVelPose = true;
             return;
@@ -167,33 +201,45 @@ public class PinpointOdometry {
         if (dt > MAX_VEL_DT_SEC) {
             lastVelXIn = xIn;
             lastVelYIn = yIn;
+            lastVelHeadingDeg = headingDeg;
             lastVelTimeNs = nowNs;
             velXInPerSec = 0.0;
             velYInPerSec = 0.0;
+            omegaDegPerSec = 0.0;
             return;
         }
         double rawVx = (xIn - lastVelXIn) / dt;
         double rawVy = (yIn - lastVelYIn) / dt;
+        double rawOmega = normalizeDegrees(headingDeg - lastVelHeadingDeg) / dt;
         lastVelXIn = xIn;
         lastVelYIn = yIn;
+        lastVelHeadingDeg = headingDeg;
         lastVelTimeNs = nowNs;
 
         if (!Double.isFinite(rawVx) || !Double.isFinite(rawVy)
                 || Math.hypot(rawVx, rawVy) > MAX_VALID_SPEED_IN_PER_SEC) {
             velXInPerSec = 0.0;
             velYInPerSec = 0.0;
-            return;
+        } else {
+            velXInPerSec += VELOCITY_EMA_ALPHA * (rawVx - velXInPerSec);
+            velYInPerSec += VELOCITY_EMA_ALPHA * (rawVy - velYInPerSec);
         }
-        velXInPerSec += VELOCITY_EMA_ALPHA * (rawVx - velXInPerSec);
-        velYInPerSec += VELOCITY_EMA_ALPHA * (rawVy - velYInPerSec);
+
+        if (!Double.isFinite(rawOmega) || Math.abs(rawOmega) > MAX_VALID_OMEGA_DEG_PER_SEC) {
+            omegaDegPerSec = 0.0;
+        } else {
+            omegaDegPerSec += OMEGA_EMA_ALPHA * (rawOmega - omegaDegPerSec);
+        }
     }
 
     /** Clears velocity estimation state (call on pose reset / teleport). */
     public void resetVelocityTracking() {
         hasLastVelPose = false;
         lastVelTimeNs = 0L;
+        lastVelHeadingDeg = 0.0;
         velXInPerSec = 0.0;
         velYInPerSec = 0.0;
+        omegaDegPerSec = 0.0;
     }
 
     /** Field-centric robot X velocity in inches/sec. */
@@ -205,12 +251,15 @@ public class PinpointOdometry {
     /** Robot translational ground speed in inches/sec. */
     public double getSpeedInPerSec() { return Math.hypot(velXInPerSec, velYInPerSec); }
 
+    /** Smoothed finite-difference angular velocity in deg/sec (CCW positive). */
+    public double getOmegaDegPerSec() { return omegaDegPerSec; }
+
     /** Instantaneous X velocity from Pinpoint hardware in inches/sec (falls back to tracked velX). */
     public double getHardwareVelXInPerSec() {
         if (pinpoint != null) {
             try {
                 double v = pinpoint.getVelX(DistanceUnit.INCH);
-                if (Double.isFinite(v)) {
+                if (Double.isFinite(v) && Math.abs(v) <= MAX_VALID_SPEED_IN_PER_SEC) {
                     return v;
                 }
             } catch (Exception ignored) {}
@@ -223,7 +272,7 @@ public class PinpointOdometry {
         if (pinpoint != null) {
             try {
                 double v = pinpoint.getVelY(DistanceUnit.INCH);
-                if (Double.isFinite(v)) {
+                if (Double.isFinite(v) && Math.abs(v) <= MAX_VALID_SPEED_IN_PER_SEC) {
                     return v;
                 }
             } catch (Exception ignored) {}
@@ -231,9 +280,32 @@ public class PinpointOdometry {
         return velYInPerSec;
     }
 
-    /** Instantaneous ground speed from Pinpoint hardware in inches/sec. */
+    /** Instantaneous heading angular velocity in deg/sec (CCW positive), preferring Pinpoint hardware. */
+    public double getBestOmegaDegPerSec() {
+        if (pinpoint != null) {
+            try {
+                double w = pinpoint.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES);
+                if (Double.isFinite(w) && Math.abs(w) <= MAX_VALID_OMEGA_DEG_PER_SEC) {
+                    return w;
+                }
+            } catch (Exception ignored) {}
+        }
+        return omegaDegPerSec;
+    }
+
+    /** Best low-lag field X velocity (prefers Pinpoint hardware velocity when valid). */
+    public double getBestVelXInPerSec() {
+        return getHardwareVelXInPerSec();
+    }
+
+    /** Best low-lag field Y velocity (prefers Pinpoint hardware velocity when valid). */
+    public double getBestVelYInPerSec() {
+        return getHardwareVelYInPerSec();
+    }
+
+    /** Instantaneous ground speed from best available velocity source in inches/sec. */
     public double getHardwareSpeedInPerSec() {
-        return Math.hypot(getHardwareVelXInPerSec(), getHardwareVelYInPerSec());
+        return Math.hypot(getBestVelXInPerSec(), getBestVelYInPerSec());
     }
 
     /** Saves the current field pose (e.g., at the end of Autonomous) for TeleOp handoff. */
@@ -279,11 +351,21 @@ public class PinpointOdometry {
                 BLUE_START_X_IN, BLUE_START_Y_IN, BLUE_START_HEADING_DEG);
     }
 
-    private static void waitForCalibration(double elapsedSinceInitSec) {
-        while (elapsedSinceInitSec < 0.30) {
+    private void waitForCalibration(double elapsedSinceInitSec) {
+        if (pinpoint == null) {
+            return;
+        }
+        double elapsed = Math.max(0.0, elapsedSinceInitSec);
+        while (elapsed < 0.65) {
+            update();
+            if (elapsed >= 0.30
+                    && lastStatus != GoBildaPinpointDriver.DeviceStatus.CALIBRATING
+                    && lastStatus != GoBildaPinpointDriver.DeviceStatus.NOT_READY) {
+                break;
+            }
             try {
                 Thread.sleep(20);
-                elapsedSinceInitSec += 0.02;
+                elapsed += 0.02;
             } catch (InterruptedException ignored) {
                 break;
             }
@@ -411,8 +493,58 @@ public class PinpointOdometry {
     public void reset() {
         if (pinpoint != null) {
             pinpoint.resetPosAndIMU();
+            lastStatus = GoBildaPinpointDriver.DeviceStatus.CALIBRATING;
+            lastUpdateOk = false;
         }
         resetVelocityTracking();
+    }
+
+    /**
+     * Re-zeros Pinpoint X and Y to the top scoring-side field corner while preserving
+     * Pinpoint's IMU heading (Red corner: X=0, Y=144; Blue corner: X=144, Y=144).
+     * Projects the robot's outer extents at the current heading so corner contact is accurate
+     * regardless of which way the robot is facing.
+     *
+     * @param alliance "red" or "blue"
+     * @return true if Pinpoint pose was valid and updated, false otherwise
+     */
+    public boolean zeroInTopScoringCorner(String alliance) {
+        if (!isPoseValid()) {
+            return false;
+        }
+        double headingDeg = getHeadingDeg();
+        double headingRad = Math.toRadians(headingDeg);
+        double[] center = computeTopScoringCornerCenter(alliance, headingRad);
+        setPose(center[0], center[1], headingDeg);
+        update();
+        return true;
+    }
+
+    /** Computes {centerX, centerY} in inches when pressed into the top scoring-side corner at headingRad. */
+    public static double[] computeTopScoringCornerCenter(String alliance, double headingRad) {
+        double cos = Math.cos(headingRad);
+        double sin = Math.sin(headingRad);
+
+        double[] forwardExtents = {ROBOT_FRONT_EXTENT_IN, ROBOT_FRONT_EXTENT_IN, -ROBOT_REAR_EXTENT_IN, -ROBOT_REAR_EXTENT_IN};
+        double[] rightExtents   = {ROBOT_RIGHT_EXTENT_IN, -ROBOT_LEFT_EXTENT_IN, ROBOT_RIGHT_EXTENT_IN, -ROBOT_LEFT_EXTENT_IN};
+
+        double minDx = Double.POSITIVE_INFINITY;
+        double maxDx = Double.NEGATIVE_INFINITY;
+        double maxDy = Double.NEGATIVE_INFINITY;
+
+        for (int i = 0; i < 4; i++) {
+            double f = forwardExtents[i];
+            double r = rightExtents[i];
+            double dx = f * cos + r * sin;
+            double dy = f * sin - r * cos;
+            if (dx < minDx) minDx = dx;
+            if (dx > maxDx) maxDx = dx;
+            if (dy > maxDy) maxDy = dy;
+        }
+
+        double centerX = "red".equalsIgnoreCase(alliance) ? (0.0 - minDx) : (FIELD_SIZE_IN - maxDx);
+        double centerY = FIELD_SIZE_IN - maxDy;
+        return new double[]{centerX, centerY};
     }
 
     /** Set the field coordinates of the current target (e.g. Hive). */
@@ -426,18 +558,12 @@ public class PinpointOdometry {
 
     /** Returns the target Hive field X coordinate in inches. */
     public static double getHiveX(String alliance, int hiveNumber) {
-        if ("red".equalsIgnoreCase(alliance)) {
-            return (hiveNumber == 2) ? RED_HIVE_2_X : RED_HIVE_1_X;
-        }
-        return (hiveNumber == 2) ? BLUE_HIVE_2_X : BLUE_HIVE_1_X;
+        return FieldConstants.getHiveX(alliance, hiveNumber);
     }
 
     /** Returns the target Hive field Y coordinate in inches. */
     public static double getHiveY(String alliance, int hiveNumber) {
-        if ("red".equalsIgnoreCase(alliance)) {
-            return (hiveNumber == 2) ? RED_HIVE_2_Y : RED_HIVE_1_Y;
-        }
-        return (hiveNumber == 2) ? BLUE_HIVE_2_Y : BLUE_HIVE_1_Y;
+        return FieldConstants.getHiveY(alliance, hiveNumber);
     }
 
     /** Select target Hive based on alliance and hive index. */
@@ -445,9 +571,59 @@ public class PinpointOdometry {
         setTarget(getHiveX(alliance, hiveNumber), getHiveY(alliance, hiveNumber));
     }
 
+    /**
+     * Selects Hive 1 or Hive 2 automatically from current robot field Y (with midpoint hysteresis)
+     * and updates target coordinates.
+     *
+     * @return chosen Hive number (1 or 2)
+     */
+    public int updateTargetByY(String alliance, int currentHiveNumber) {
+        int chosen = FieldConstants.chooseHiveForY(
+                alliance, getY(), currentHiveNumber, FieldConstants.HIVE_AUTO_SWITCH_HYSTERESIS_IN);
+        setTargetByAlliance(alliance, chosen);
+        return chosen;
+    }
+
+    /** Computes a turret exit's field {x, y} coordinates given robot-frame mount offsets (inches). */
+    public double[] getTurretFieldPos(double mountForwardIn, double mountRightIn) {
+        double rx = getX();
+        double ry = getY();
+        if (mountForwardIn == 0.0 && mountRightIn == 0.0) {
+            return new double[]{rx, ry};
+        }
+        double hRad = Math.toRadians(getHeadingDeg());
+        double cos = Math.cos(hRad);
+        double sin = Math.sin(hRad);
+        double tx = rx + mountForwardIn * cos + mountRightIn * sin;
+        double ty = ry + mountForwardIn * sin - mountRightIn * cos;
+        return new double[]{tx, ty};
+    }
+
+    /** Computes field velocity {vx, vy} (in/s) of a mounted turret including robot rotation omega. */
+    public double[] getTurretFieldVelocity(double mountForwardIn, double mountRightIn) {
+        double vx = getBestVelXInPerSec();
+        double vy = getBestVelYInPerSec();
+        if (mountForwardIn == 0.0 && mountRightIn == 0.0) {
+            return new double[]{vx, vy};
+        }
+        double hRad = Math.toRadians(getHeadingDeg());
+        double omegaRad = Math.toRadians(getBestOmegaDegPerSec());
+        double cos = Math.cos(hRad);
+        double sin = Math.sin(hRad);
+        double tvx = vx + (-mountForwardIn * sin + mountRightIn * cos) * omegaRad;
+        double tvy = vy + ( mountForwardIn * cos + mountRightIn * sin) * omegaRad;
+        return new double[]{tvx, tvy};
+    }
+
     /** Straight-line Euclidean distance from robot position to current target in inches. */
     public double getDistanceToTarget() {
         return getDistanceTo(currentTargetX, currentTargetY);
+    }
+
+    /** Straight-line Euclidean distance from a mounted turret position to current target in inches. */
+    public double getDistanceToTargetFrom(double mountForwardIn, double mountRightIn) {
+        double[] pos = getTurretFieldPos(mountForwardIn, mountRightIn);
+        return Math.hypot(currentTargetX - pos[0], currentTargetY - pos[1]);
     }
 
     /** Turret angle (+ = right, - = left) needed to point at the current target. */
@@ -455,9 +631,25 @@ public class PinpointOdometry {
         return getTurretAngleTo(currentTargetX, currentTargetY);
     }
 
+    /** Turret angle (+ = right, - = left) from a mounted turret position to current target. */
+    public double getTurretAngleToTargetFrom(double mountForwardIn, double mountRightIn) {
+        double[] pos = getTurretFieldPos(mountForwardIn, mountRightIn);
+        double dx = currentTargetX - pos[0];
+        double dy = currentTargetY - pos[1];
+        double fieldAngleDeg = Math.toDegrees(Math.atan2(dy, dx));
+        return normalizeDegrees(getHeadingDeg() - fieldAngleDeg);
+    }
+
     /** Lead-compensated distance (in) to the current target given estimated ball flight time. */
     public double getLeadDistanceToTarget(double leadSeconds) {
         return getLeadDistanceTo(currentTargetX, currentTargetY, leadSeconds);
+    }
+
+    /** Lead-compensated distance (in) from a mounted turret position to current target. */
+    public double getLeadDistanceToTargetFrom(double leadSeconds, double mountForwardIn, double mountRightIn) {
+        double[] pos = getTurretFieldPos(mountForwardIn, mountRightIn);
+        double[] vt = computeLeadVirtualTargetFrom(currentTargetX, currentTargetY, leadSeconds, mountForwardIn, mountRightIn, pos);
+        return Math.hypot(vt[0] - pos[0], vt[1] - pos[1]);
     }
 
     /** Lead-compensated turret angle (deg, + = right) to the current target given estimated ball flight time. */
@@ -465,26 +657,44 @@ public class PinpointOdometry {
         return getLeadTurretAngleTo(currentTargetX, currentTargetY, leadSeconds);
     }
 
+    /** Lead-compensated turret angle (deg, + = right) from a mounted turret position to current target. */
+    public double getLeadTurretAngleToTargetFrom(double leadSeconds, double mountForwardIn, double mountRightIn) {
+        double[] pos = getTurretFieldPos(mountForwardIn, mountRightIn);
+        double[] vt = computeLeadVirtualTargetFrom(currentTargetX, currentTargetY, leadSeconds, mountForwardIn, mountRightIn, pos);
+        double dx = vt[0] - pos[0];
+        double dy = vt[1] - pos[1];
+        double fieldAngleDeg = Math.toDegrees(Math.atan2(dy, dx));
+        return normalizeDegrees(getHeadingDeg() - fieldAngleDeg);
+    }
+
     /** Lead-compensated distance (in) to a field coordinate, shifting virtual target by -velocity * leadSeconds. */
     public double getLeadDistanceTo(double targetX, double targetY, double leadSeconds) {
-        double[] vt = computeLeadVirtualTarget(targetX, targetY, leadSeconds);
-        return getDistanceTo(vt[0], vt[1]);
+        double[] pos = getTurretFieldPos(0.0, 0.0);
+        double[] vt = computeLeadVirtualTargetFrom(targetX, targetY, leadSeconds, 0.0, 0.0, pos);
+        return Math.hypot(vt[0] - pos[0], vt[1] - pos[1]);
     }
 
     /** Lead-compensated turret angle (deg, + = right) to a field coordinate while moving. */
     public double getLeadTurretAngleTo(double targetX, double targetY, double leadSeconds) {
-        double[] vt = computeLeadVirtualTarget(targetX, targetY, leadSeconds);
-        return getTurretAngleTo(vt[0], vt[1]);
+        double[] pos = getTurretFieldPos(0.0, 0.0);
+        double[] vt = computeLeadVirtualTargetFrom(targetX, targetY, leadSeconds, 0.0, 0.0, pos);
+        double dx = vt[0] - pos[0];
+        double dy = vt[1] - pos[1];
+        double fieldAngleDeg = Math.toDegrees(Math.atan2(dy, dx));
+        return normalizeDegrees(getHeadingDeg() - fieldAngleDeg);
     }
 
-    private double[] computeLeadVirtualTarget(double targetX, double targetY, double leadSeconds) {
-        if (!Double.isFinite(leadSeconds) || leadSeconds <= 0.0 || getSpeedInPerSec() < MIN_LEAD_SPEED_IN_PER_SEC) {
+    private double[] computeLeadVirtualTargetFrom(double targetX, double targetY, double leadSeconds,
+                                                  double mountForwardIn, double mountRightIn, double[] originPos) {
+        double[] vel = getTurretFieldVelocity(mountForwardIn, mountRightIn);
+        double speed = Math.hypot(vel[0], vel[1]);
+        if (!Double.isFinite(leadSeconds) || leadSeconds <= 0.0 || speed < MIN_LEAD_SPEED_IN_PER_SEC) {
             return new double[]{targetX, targetY};
         }
         double lead = Math.max(0.0, Math.min(1.0, leadSeconds));
-        double vx = targetX - velXInPerSec * lead;
-        double vy = targetY - velYInPerSec * lead;
-        if (Math.hypot(vx - getX(), vy - getY()) < 1.0) {
+        double vx = targetX - vel[0] * lead;
+        double vy = targetY - vel[1] * lead;
+        if (Math.hypot(vx - originPos[0], vy - originPos[1]) < 1.0) {
             return new double[]{targetX, targetY};
         }
         return new double[]{vx, vy};

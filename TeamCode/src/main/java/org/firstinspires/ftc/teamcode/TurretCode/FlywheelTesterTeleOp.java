@@ -21,7 +21,7 @@ public class FlywheelTesterTeleOp extends OpMode {
 
     private DcMotorEx flywheelMotor;
     private String activeMotorName = "NONE";
-    private boolean isReversed = true;
+    private boolean isReversed = false;
     private boolean lastX = false;
 
     @Override

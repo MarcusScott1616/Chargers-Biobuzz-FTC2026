@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.SwerveCode;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
@@ -24,6 +25,7 @@ import java.util.Locale;
  *   Back / Guide     Reset field-centric yaw
  *   Start            Re-zero pod steering encoders
  */
+@Disabled
 @TeleOp(name = "Velocity Test", group = "Two-Zone")
 public class VelocityTestTeleOp extends OpMode {
 
