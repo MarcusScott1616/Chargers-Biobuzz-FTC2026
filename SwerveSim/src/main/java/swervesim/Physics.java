@@ -28,6 +28,9 @@ public class Physics {
     /** How fast the steering servo turns at full power (1.0), in degrees per second. */
     public static final double SERVO_SPEED_DEG_PER_SEC = 400;
 
+    /** First-order servo + pod inertia time constant (seconds). 0 = instantaneous velocity. */
+    public static final double STEER_TIME_CONSTANT_SEC = 0.035;
+
     /** Legacy display range for simulator UI. */
     public static double SERVO_RANGE_DEG = 360;
 
@@ -56,6 +59,7 @@ public class Physics {
 
         public double currentAngleRad = 0;   // where the wheel physically IS
         public double targetAngleRad = 0;    // where the steering controller told the wheel to point
+        public double steerVelRadPerSec = 0; // current pod steering angular speed (rad/s)
         public double vx, vy;               // how this wheel is pushing (inches/sec, robot frame)
 
         Module(String name, Color color, double x, double y, CRServo servo, DcMotor motor, DcMotor encoder) {
@@ -126,6 +130,7 @@ public class Physics {
             for (Module m : modules) {
                 m.currentAngleRad = 0;
                 m.targetAngleRad = 0;
+                m.steerVelRadPerSec = 0;
                 m.encoder.setCurrentPosition(0);
             }
         }
@@ -143,7 +148,14 @@ public class Physics {
             double servoPower = m.servo.getPower();
             if (m.servo.getDirection() == CRServo.Direction.REVERSE) servoPower = -servoPower;
             if (PHYSICAL_STEER_INVERTED) servoPower = -servoPower;
-            m.currentAngleRad += servoPower * maxTurnSpeedRad * dt;
+            double desiredVelRadPerSec = servoPower * maxTurnSpeedRad;
+            if (STEER_TIME_CONSTANT_SEC > 1e-6 && dt > 0) {
+                double alpha = 1.0 - Math.exp(-dt / STEER_TIME_CONSTANT_SEC);
+                m.steerVelRadPerSec += (desiredVelRadPerSec - m.steerVelRadPerSec) * alpha;
+            } else {
+                m.steerVelRadPerSec = desiredVelRadPerSec;
+            }
+            m.currentAngleRad += m.steerVelRadPerSec * dt;
 
             // Write encoder ticks accounting for the gear ratio so SwerveDriveV2 reads
             // the correct pod angle. STEER_GEAR_RATIO pod revolutions per servo revolution

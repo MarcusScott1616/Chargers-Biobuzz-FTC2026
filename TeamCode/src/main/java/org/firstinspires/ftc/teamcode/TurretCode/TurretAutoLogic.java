@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.TurretCode;
 
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
@@ -19,11 +20,12 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 public class TurretAutoLogic {
 
     private static final String[] DEFAULT_MOTOR_NAMES = {"indexMotor", "feederMotor", "pollenFeeder"};
-    private static final double INDEX_POWER = 0.5;     // index motor power while feeding a ball
-    private static final double INDEX_SECONDS = 0.5;   // how long to feed one ball
+    public static final double INDEX_POWER = 1.00;     // index motor power while feeding a ball
+    private static final double INDEX_SECONDS = 0.3;   // how long to feed one ball
     // TUNE: pause after each ball before the next one. Keep this short for faster volleys;
     // raise it if balls jam because the flywheel hasn't recovered speed yet.
-    private static final double RESET_SECONDS = 0.75;
+    private static final double RESET_SECONDS = 0.2;
+    public boolean indexReversed = true; // REVERSE after swapped indexer gear mesh
 
     public enum FeedState {
         IDLE,      // waiting for fireShots()
@@ -34,15 +36,17 @@ public class TurretAutoLogic {
 
     private DcMotor indexMotor;
     private String indexMotorName = "indexMotor";
+    private double lastSentPower = Double.NaN;
 
     private FeedState feedState = FeedState.IDLE;
     private final ElapsedTime stateTimer = new ElapsedTime();
     private int shotsRemaining = 0;
+    private boolean continuousFeed = false;
 
     public void init(HardwareMap hwMap) {
         indexMotorName = "indexMotor";
         indexMotor = hwMap.get(DcMotor.class, indexMotorName);
-        setIndexPower(0);
+        configureMotor();
     }
 
     /**
@@ -60,7 +64,7 @@ public class TurretAutoLogic {
             if (candidate != null) {
                 indexMotor = candidate;
                 indexMotorName = name;
-                setIndexPower(0);
+                configureMotor();
                 return true;
             }
         }
@@ -75,6 +79,21 @@ public class TurretAutoLogic {
      * @param turretsReady true when flywheel goal RPM (and any required aim) is reached
      */
     public void update(boolean turretsReady) {
+        if (continuousFeed) {
+            if (turretsReady) {
+                setIndexPower(INDEX_POWER);
+                if (feedState != FeedState.LAUNCH) {
+                    startState(FeedState.LAUNCH);
+                }
+            } else {
+                setIndexPower(0);
+                if (feedState != FeedState.WAIT) {
+                    startState(FeedState.WAIT);
+                }
+            }
+            return;
+        }
+
         switch (feedState) {
             case IDLE:
                 if (shotsRemaining > 0) startState(FeedState.WAIT);
@@ -91,7 +110,8 @@ public class TurretAutoLogic {
                 if (stateTimer.seconds() > INDEX_SECONDS) {
                     shotsRemaining--;
                     setIndexPower(0);
-                    startState(FeedState.RESET);
+                    // Only pause between shots when more balls remain; last shot finishes immediately.
+                    startState(shotsRemaining > 0 ? FeedState.RESET : FeedState.IDLE);
                 }
                 break;
 
@@ -103,16 +123,39 @@ public class TurretAutoLogic {
         }
     }
 
+    /**
+     * Enables or disables continuous (shot-count-free) feeding for TeleOp triggers.
+     * While enabled, {@link #update(boolean)} drives the indexer nonstop whenever {@code turretsReady} is true.
+     */
+    public void setContinuousFeed(boolean enabled) {
+        if (enabled) {
+            continuousFeed = true;
+            return;
+        }
+        if (continuousFeed) {
+            continuousFeed = false;
+            if (shotsRemaining <= 0) {
+                setIndexPower(0);
+                startState(FeedState.IDLE);
+            }
+        }
+    }
+
+    /** True when continuous hold-to-feed mode is active. */
+    public boolean isContinuousFeed() {
+        return continuousFeed;
+    }
+
     /** Start a feeding sequence. Ignored if one is already running. */
     public void fireShots(int numberOfShots) {
-        if (feedState == FeedState.IDLE && numberOfShots > 0) {
+        if (!continuousFeed && feedState == FeedState.IDLE && numberOfShots > 0) {
             shotsRemaining = numberOfShots;
         }
     }
 
-    /** True while a feeding sequence is running. */
+    /** True while a feeding sequence or continuous feed is running. */
     public boolean isBusy() {
-        return feedState != FeedState.IDLE;
+        return continuousFeed || feedState != FeedState.IDLE;
     }
 
     public boolean hasMotor()          { return indexMotor != null; }
@@ -122,14 +165,38 @@ public class TurretAutoLogic {
 
     /** Stop the index motor right away (for example, when the OpMode stops). */
     public void stop() {
+        continuousFeed = false;
         shotsRemaining = 0;
         setIndexPower(0);
         startState(FeedState.IDLE);
     }
 
-    private void setIndexPower(double power) {
+    /** Cancels any active or queued volley immediately without touching OpMode stop lifecycle. */
+    public void cancel() {
+        stop();
+    }
+
+    /** Attach a motor directly for unit testing without HardwareMap. */
+    public void attachMotorForTest(DcMotor motor, String name) {
+        this.indexMotor = motor;
+        this.indexMotorName = name != null ? name : "testIndex";
+        configureMotor();
+    }
+
+    private void configureMotor() {
+        lastSentPower = Double.NaN;
         if (indexMotor != null) {
+            indexMotor.setDirection(indexReversed
+                    ? DcMotorSimple.Direction.REVERSE
+                    : DcMotorSimple.Direction.FORWARD);
+        }
+        setIndexPower(0);
+    }
+
+    private void setIndexPower(double power) {
+        if (indexMotor != null && (Double.isNaN(lastSentPower) || power != lastSentPower)) {
             indexMotor.setPower(power);
+            lastSentPower = power;
         }
     }
 

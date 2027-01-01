@@ -32,7 +32,7 @@ public class TagClusters {
     };
 
     // TUNE: how many tags from a cluster must be visible before we call it "found".
-    // 1 = any single tag is enough. Raise it to 2 if you get false matches.
+    // 1 = any single tag is enough. As long as we arent getting false
     public static int MIN_TAGS_TO_MATCH = 1;
 
     /** A named group of tag IDs. */
@@ -68,7 +68,7 @@ public class TagClusters {
 
     /** Any alliance: look at every cluster. */
     public static Result identify(HuskyLens.Block[] blocks) {
-        return identify(blocks, null);
+        return identify(blocks, null, 0);
     }
 
     /**
@@ -78,6 +78,23 @@ public class TagClusters {
      *                 null = consider every cluster.
      */
     public static Result identify(HuskyLens.Block[] blocks, String alliance) {
+        return identify(blocks, alliance, 0);
+    }
+
+    /**
+     * Pick the best matching cluster filtered by alliance and optional Hive index.
+     * @param blocks           what the HuskyLens sees (from TagCamera.getBlocks())
+     * @param alliance         "red" or "blue" (null = any alliance)
+     * @param targetHiveNumber 1 or 2 to restrict matching to that specific Hive, or <= 0 for any Hive
+     */
+    public static Result identify(HuskyLens.Block[] blocks, String alliance, int targetHiveNumber) {
+        if (blocks == null || blocks.length == 0) {
+            return new Result(null, new int[0], 0, 0);
+        }
+        String requiredCluster = (alliance != null && (targetHiveNumber == 1 || targetHiveNumber == 2))
+                ? (alliance.toLowerCase() + " " + targetHiveNumber)
+                : null;
+
         String bestName = null;
         int[] bestTagIds = new int[0];
         int bestFound = 0;
@@ -86,6 +103,9 @@ public class TagClusters {
         for (Cluster cluster : CLUSTERS) {
             // Skip the other alliance's clusters, so the robot never targets them.
             if (alliance != null && !cluster.name.toLowerCase().startsWith(alliance.toLowerCase())) {
+                continue;
+            }
+            if (requiredCluster != null && !cluster.name.equalsIgnoreCase(requiredCluster)) {
                 continue;
             }
             int found = 0;
@@ -109,8 +129,9 @@ public class TagClusters {
 
     /** True if a block with this tag ID is in the list. */
     private static boolean seen(HuskyLens.Block[] blocks, int tagId) {
+        if (blocks == null) return false;
         for (HuskyLens.Block block : blocks) {
-            if (block.id == tagId) return true;
+            if (block != null && block.id == tagId) return true;
         }
         return false;
     }

@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.pedro;
 
 import com.qualcomm.hardware.dfrobot.HuskyLens;
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -27,6 +28,7 @@ import org.firstinspires.ftc.teamcode.SwerveCode.SwerveDriveV2;
  *   B button              Abort intake sequence / emergency stop intake
  *   Back / Guide          Reset gyro / yaw
  */
+@Disabled
 @TeleOp(name = "Color Detection Tracking Test", group = "Vision")
 public class ColorDetectionTrackingTest extends OpMode {
 
@@ -50,7 +52,7 @@ public class ColorDetectionTrackingTest extends OpMode {
     public static int    INTAKE_AREA_THRESHOLD = 3500;  // Or deploy if bounding box area is this large
 
     // Intake timing & power
-    public static double INTAKE_POWER    = 1.0;
+    public static double INTAKE_POWER    = 0.70;
     public static double INTAKE_DURATION = 1.2; // Seconds to run intake roller over the piece
 
     // ==================== HARDWARE & STATE ====================

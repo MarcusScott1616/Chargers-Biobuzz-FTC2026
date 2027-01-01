@@ -1,15 +1,17 @@
 package org.firstinspires.ftc.teamcode.TurretCode;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.CRServo;
+import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.Range;
 
 import java.util.Locale;
 
 /*
- * Hood Servo Setup - standalone utility for Plan A (goBILDA 300-deg angular servos).
+ * Hood Servo Setup - standalone utility for (goBILDA 300-deg angular servos).
  *
  * Does NOT require cameras, Pinpoint, flywheels, or swerve drive, and will NOT move
  * a servo on INIT (so it won't slam a mechanism if gears are already meshed off-center).
@@ -26,9 +28,11 @@ import java.util.Locale;
  * CONTROLS (GAMEPAD 1):
  *   X                   Switch selected hood (nectarHood <-> pollenHood)
  *   Y                   Command 0.50 (exact center for halfway assembly)
+ *   B                   Relax selected servo (disable PWM to check binding or swap horn)
  *   D-Pad Up / Down     Nudge servo position +0.01 / -0.01 (~3 deg at servo shaft)
  *   D-Pad Right / Left  Nudge servo position +0.05 / -0.05 (~15 deg at servo shaft)
  */
+@Disabled
 @TeleOp(name = "Hood Servo Setup", group = "Turret")
 public class HoodServoSetupTeleOp extends OpMode {
 
@@ -49,7 +53,7 @@ public class HoodServoSetupTeleOp extends OpMode {
     private boolean pollenCommanded = false;
     private boolean selectingNectar = true;
 
-    private boolean lastX, lastY, lastUp, lastDown, lastLeft, lastRight;
+    private boolean lastX, lastY, lastB, lastUp, lastDown, lastLeft, lastRight;
 
     @Override
     public void init() {
@@ -57,6 +61,9 @@ public class HoodServoSetupTeleOp extends OpMode {
         pollenHood = hardwareMap.tryGet(Servo.class, "pollenHood");
         nectarIsCrServo = (nectarHood == null && hardwareMap.tryGet(CRServo.class, "nectarHood") != null);
         pollenIsCrServo = (pollenHood == null && hardwareMap.tryGet(CRServo.class, "pollenHood") != null);
+        if (nectarHood == null && !nectarIsCrServo && (pollenHood != null || pollenIsCrServo)) {
+            selectingNectar = false;
+        }
 
         Turret.configureServoPwmRange(nectarHood, PWM_MIN_US, PWM_MAX_US);
         Turret.configureServoPwmRange(pollenHood, PWM_MIN_US, PWM_MAX_US);
@@ -71,6 +78,7 @@ public class HoodServoSetupTeleOp extends OpMode {
     public void loop() {
         boolean xPressed = gamepad1.x && !lastX;
         boolean yPressed = gamepad1.y && !lastY;
+        boolean bPressed = gamepad1.b && !lastB;
         boolean upPressed = gamepad1.dpad_up && !lastUp;
         boolean downPressed = gamepad1.dpad_down && !lastDown;
         boolean leftPressed = gamepad1.dpad_left && !lastLeft;
@@ -78,6 +86,7 @@ public class HoodServoSetupTeleOp extends OpMode {
 
         lastX = gamepad1.x;
         lastY = gamepad1.y;
+        lastB = gamepad1.b;
         lastUp = gamepad1.dpad_up;
         lastDown = gamepad1.dpad_down;
         lastLeft = gamepad1.dpad_left;
@@ -85,6 +94,16 @@ public class HoodServoSetupTeleOp extends OpMode {
 
         if (xPressed) {
             selectingNectar = !selectingNectar;
+        }
+
+        if (bPressed) {
+            if (selectingNectar) {
+                disablePwm(nectarHood);
+                nectarCommanded = false;
+            } else {
+                disablePwm(pollenHood);
+                pollenCommanded = false;
+            }
         }
 
         double delta = 0.0;
@@ -97,19 +116,33 @@ public class HoodServoSetupTeleOp extends OpMode {
             if (selectingNectar) {
                 nectarPos = yPressed ? 0.50 : Range.clip(nectarPos + delta, 0.0, 1.0);
                 nectarCommanded = true;
-                if (nectarHood != null) nectarHood.setPosition(nectarPos);
+                commandServo(nectarHood, nectarPos);
             } else {
                 pollenPos = yPressed ? 0.50 : Range.clip(pollenPos + delta, 0.0, 1.0);
                 pollenCommanded = true;
-                if (pollenHood != null) pollenHood.setPosition(pollenPos);
+                commandServo(pollenHood, pollenPos);
             }
         }
 
         telemetry.addData("Selected (X)", selectingNectar ? "nectarHood" : "pollenHood");
-        telemetry.addData("Controls", "Y=Center(0.50) | DPad U/D=±0.01 | DPad R/L=±0.05");
+        telemetry.addData("Controls", "Y=Center(0.50) | B=Relax | U/D=±0.01 | R/L=±0.05");
         telemetry.addData("nectarHood", formatStatus(nectarHood, nectarIsCrServo, nectarCommanded, nectarPos));
         telemetry.addData("pollenHood", formatStatus(pollenHood, pollenIsCrServo, pollenCommanded, pollenPos));
         telemetry.update();
+    }
+
+    private static void commandServo(Servo servo, double pos) {
+        if (servo == null) return;
+        if (servo instanceof PwmControl) {
+            ((PwmControl) servo).setPwmEnable();
+        }
+        servo.setPosition(pos);
+    }
+
+    private static void disablePwm(Servo servo) {
+        if (servo instanceof PwmControl) {
+            ((PwmControl) servo).setPwmDisable();
+        }
     }
 
     private String formatStatus(Servo servo, boolean isCrServo, boolean commanded, double pos) {

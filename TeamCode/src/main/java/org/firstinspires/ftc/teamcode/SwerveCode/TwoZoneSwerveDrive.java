@@ -10,7 +10,9 @@ import com.qualcomm.robotcore.hardware.IMU;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /*
  * TwoZoneSwerveDrive - field-centric coaxial swerve drive using a simple
@@ -36,13 +38,14 @@ public class TwoZoneSwerveDrive {
     // ==================== Two-Zone Steering Settings ====================
 
     /** Servo power when far from target (|error| >= SLOW_ZONE_DEG). */
-    public static double FAST_TURN_POWER = 0.55;
+    public static double FAST_TURN_POWER = 0.7;
 
     /** Angle (degrees) from target where pods switch from fast turn into the gentle approach ramp. */
     public static double SLOW_ZONE_DEG = 25.0;
 
     /** Servo power right as the pod enters SLOW_ZONE_DEG. */
     public static double APPROACH_POWER = 0.22;
+
 
     /** Gentle minimum creep power right outside STEER_TOLERANCE_DEG so pods land cleanly without overshoot. */
     public static double CREEP_POWER = 0.13;
@@ -165,6 +168,19 @@ public class TwoZoneSwerveDrive {
         /** Returns encoder ticks relative to zero. */
         public int getTicks() {
             return encoderSource.getPosition() - zeroOffsetTicks;
+        }
+
+        /** Returns the raw encoder tick count treated as 0 deg straight ahead. */
+        public int getZeroOffsetTicks() {
+            return zeroOffsetTicks;
+        }
+
+        /** Restores a previously saved raw encoder zero tick count (e.g. from Auto) and clears steer state. */
+        public void setZeroOffsetTicks(int zeroTicks) {
+            zeroOffsetTicks = zeroTicks;
+            steerController.reset();
+            targetAngle = 0;
+            currentErrorDeg = 0;
         }
 
         /** Resets this pod's encoder to 0 and clears steering state. */
@@ -325,7 +341,7 @@ public class TwoZoneSwerveDrive {
 
     // ==================== Match Speed Control Constants ====================
 
-    public static final int DEFAULT_SPEED_PERCENT = 80;
+    public static final int DEFAULT_SPEED_PERCENT = 90;
     public static final int HIGH_SPEED_PERCENT    = 100;
     public static final int LOW_SPEED_PERCENT     = 60;
     public static final int SPEED_STEP_PERCENT    = 5;
@@ -333,6 +349,23 @@ public class TwoZoneSwerveDrive {
     public static final int MAX_SPEED_PERCENT     = 100;
 
     // ==================== Drivetrain State ====================
+
+    /** Shared Auto -> TeleOp OctoQuad zero ticks (keyed by pod name) so Auto pod turns don't corrupt TeleOp zeros. */
+    private static final Map<String, Integer> savedPodZeroTicks = new HashMap<>();
+
+    public static void savePodZero(String podName, int zeroTicks) {
+        if (podName != null) {
+            savedPodZeroTicks.put(podName, zeroTicks);
+        }
+    }
+
+    public static void clearSavedPodZeros() {
+        savedPodZeroTicks.clear();
+    }
+
+    public static boolean hasSavedPodZeros() {
+        return !savedPodZeroTicks.isEmpty();
+    }
 
     private Module[] modules;
     private IMU imu;
@@ -418,6 +451,33 @@ public class TwoZoneSwerveDrive {
         }
     }
 
+    /**
+     * Restores Auto's saved 0-deg OctoQuad pod tick origins if present so TeleOp swerve remains
+     * aligned even when Auto leaves pods angled; otherwise zeroes all pods at their current pose.
+     *
+     * @return true if at least one pod restored a saved zero from Autonomous
+     */
+    public boolean restoreSavedOrResetEncoders() {
+        boolean restoredAny = false;
+        if (modules != null) {
+            for (Module m : modules) {
+                Integer saved = savedPodZeroTicks.get(m.name);
+                if (saved != null) {
+                    m.setZeroOffsetTicks(saved);
+                    restoredAny = true;
+                } else {
+                    m.resetEncoder();
+                }
+            }
+        }
+        return restoredAny;
+    }
+
+    /** Attach modules directly for unit testing without HardwareMap. */
+    public void attachModulesForTest(Module... modules) {
+        this.modules = modules;
+    }
+
     public void disablePwm() {
         if (modules != null) {
             for (Module m : modules) m.disablePwm();
@@ -452,7 +512,7 @@ public class TwoZoneSwerveDrive {
     public boolean isUsingPinpoint()          { return pinpoint != null; }
     public Module[] getModules()              { return modules; }
 
-    /** Resets match speed to 80% and snapshots initial D-Pad button states. */
+    /** Resets match speed to 90% and snapshots initial D-Pad button states. */
     public void resetMatchSpeed(boolean dpadUp, boolean dpadDown, boolean dpadLeft, boolean dpadRight) {
         setSpeedPercent(DEFAULT_SPEED_PERCENT);
         lastDpadUp = dpadUp;

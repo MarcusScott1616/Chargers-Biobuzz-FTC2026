@@ -18,7 +18,6 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  *   Right Bumper (RB)   Re-zero Pod Steering Encoders
  *   A Button            Toggle Robot-Centric / Field-Centric mode
  *   B Button            Toggle servo relaxation (idle pod behavior)
- *   X Button            Lock wheels in X-brake pattern (defense)
  *   Y Button            Snap heading to nearest 90° (auto-align)
  *   Back / Guide        Emergency stop all motors and servos
  *   D-Pad Up/Down       Adjust max rotation speed (sensitivity)
@@ -27,10 +26,6 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  * SPEED CONTROL:
  *   Default drive power is 60%. Hold RT to boost to 100%, or hold LT to crawl at 25%.
  *   Both triggers at once blend between them (RT wins priority).
- *
- * X-BRAKE:
- *   Press X to lock all four pods into an X pattern (45° angles, zero drive power).
- *   This makes the robot nearly impossible to push. Press X again (or move a stick) to unlock.
  */
 @TeleOp(name = "Swerve Xbox TeleOp", group = "Swerve")
 @Disabled
@@ -64,13 +59,11 @@ public class SwerveXboxTeleOp extends OpMode {
     // ==================== State ====================
 
     private boolean fieldCentric = true;
-    private boolean xBrakeActive = false;
     private double rotationScale = DEFAULT_ROTATION_SCALE;
 
     // Edge-detection flags for button toggles
     private boolean lastA = false;
     private boolean lastB = false;
-    private boolean lastX = false;
     private boolean lastY = false;
     private boolean lastDpadUp = false;
     private boolean lastDpadDown = false;
@@ -123,7 +116,7 @@ public class SwerveXboxTeleOp extends OpMode {
         telemetry.addLine("Left Stick: Strafe | Right Stick X: Rotate");
         telemetry.addLine("RT: Boost | LT: Slow | A: Toggle FC/RC");
         telemetry.addLine("LB: Reset Yaw | RB: Re-zero Encoders");
-        telemetry.addLine("X: X-Brake | Y: Snap to 90°");
+        telemetry.addLine("Y: Snap to 90°");
         telemetry.addData("Encoder Source", "OctoQuad (I2C)");
         telemetry.addData("IMU Source", swerveDrive.isUsingPinpoint() ? "Pinpoint IMU" : "REV Hub IMU");
         telemetry.update();
@@ -135,7 +128,6 @@ public class SwerveXboxTeleOp extends OpMode {
         swerveDrive.resetEncoders();
         swerveDrive.resetYaw();
         fieldCentric = true;
-        xBrakeActive = false;
         rotationScale = DEFAULT_ROTATION_SCALE;
     }
 
@@ -144,7 +136,6 @@ public class SwerveXboxTeleOp extends OpMode {
         // ---- Edge-triggered button reads ----
         boolean aPressed  = gamepad1.a && !lastA;
         boolean bPressed  = gamepad1.b && !lastB;
-        boolean xPressed  = gamepad1.x && !lastX;
         boolean yPressed  = gamepad1.y && !lastY;
         boolean dUpPressed    = gamepad1.dpad_up && !lastDpadUp;
         boolean dDownPressed  = gamepad1.dpad_down && !lastDpadDown;
@@ -153,7 +144,6 @@ public class SwerveXboxTeleOp extends OpMode {
 
         lastA = gamepad1.a;
         lastB = gamepad1.b;
-        lastX = gamepad1.x;
         lastY = gamepad1.y;
         lastDpadUp = gamepad1.dpad_up;
         lastDpadDown = gamepad1.dpad_down;
@@ -182,14 +172,6 @@ public class SwerveXboxTeleOp extends OpMode {
             gamepad1.rumble(100);
         }
 
-        // ---- X: Toggle X-Brake ----
-        if (xPressed) {
-            xBrakeActive = !xBrakeActive;
-            if (xBrakeActive) {
-                gamepad1.rumble(300); // Longer rumble = brake engaged
-            }
-        }
-
         // ---- Y: Snap Heading to Nearest 90° ----
         if (yPressed) {
             // This resets the field-centric offset so "forward" aligns to the nearest cardinal direction.
@@ -200,7 +182,6 @@ public class SwerveXboxTeleOp extends OpMode {
         // ---- Back/Guide: Emergency Stop ----
         if (gamepad1.back || gamepad1.guide) {
             swerveDrive.stop();
-            xBrakeActive = false;
             return; // Skip driving this frame
         }
 
@@ -226,37 +207,18 @@ public class SwerveXboxTeleOp extends OpMode {
         float rawStrafeY = deadzone(-gamepad1.left_stick_y); // FTC: forward stick = negative
         float rawRotate  = deadzone(gamepad1.right_stick_x);
 
-        // If any stick input is detected, cancel X-brake
-        if (rawStrafeX != 0 || rawStrafeY != 0 || rawRotate != 0) {
-            xBrakeActive = false;
-        }
+        // Apply speed multiplier from triggers
+        double speed = getSpeedMultiplier();
 
-        // ---- X-Brake Mode: lock pods at 45° angles, zero drive power ----
-        if (xBrakeActive) {
-            SwerveDriveV2.Module[] modules = swerveDrive.getModules();
-            if (modules != null && modules.length >= 4) {
-                // Each pod points toward/away from center → forms an X pattern
-                // Red (front-left): 45°, Blue (front-right): -45°
-                // Green (rear-left): -45°, Yellow (rear-right): 45°
-                modules[0].update(Math.toRadians(45), 0);   // Red   (front-left)
-                modules[1].update(Math.toRadians(-45), 0);  // Blue  (front-right)
-                modules[2].update(Math.toRadians(-45), 0);  // Green (rear-left)
-                modules[3].update(Math.toRadians(45), 0);   // Yellow (rear-right)
-            }
+        float strafeX = (float) (rawStrafeX * speed);
+        float strafeY = (float) (rawStrafeY * speed);
+        float rotate  = (float) (rawRotate * speed * rotationScale);
+
+        // Drive!
+        if (fieldCentric) {
+            swerveDrive.move(strafeX, strafeY, rotate);
         } else {
-            // Apply speed multiplier from triggers
-            double speed = getSpeedMultiplier();
-
-            float strafeX = (float) (rawStrafeX * speed);
-            float strafeY = (float) (rawStrafeY * speed);
-            float rotate  = (float) (rawRotate * speed * rotationScale);
-
-            // Drive!
-            if (fieldCentric) {
-                swerveDrive.move(strafeX, strafeY, rotate);
-            } else {
-                swerveDrive.moveRobotCentric(strafeX, strafeY, rotate);
-            }
+            swerveDrive.moveRobotCentric(strafeX, strafeY, rotate);
         }
 
         // ==================== TELEMETRY ====================
@@ -265,8 +227,7 @@ public class SwerveXboxTeleOp extends OpMode {
 
         // Drive mode indicator
         telemetry.addData("Mode",
-                xBrakeActive ? "🛑 X-BRAKE (Locked)" :
-                (fieldCentric ? "🌐 Field-Centric" : "🤖 Robot-Centric"));
+                fieldCentric ? "🌐 Field-Centric" : "🤖 Robot-Centric");
 
         // Speed info
         double currentSpeed = getSpeedMultiplier();

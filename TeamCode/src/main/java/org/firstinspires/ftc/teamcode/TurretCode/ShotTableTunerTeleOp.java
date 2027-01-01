@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.TurretCode;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -9,6 +10,8 @@ import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 import org.firstinspires.ftc.teamcode.SwerveCode.TwoZoneSwerveDrive;
+import org.firstinspires.ftc.teamcode.localization.FieldConstants;
+import org.firstinspires.ftc.teamcode.localization.LoopCacheHelper;
 import org.firstinspires.ftc.teamcode.localization.PinpointOdometry;
 import org.firstinspires.ftc.teamcode.localization.TagCamera;
 
@@ -31,7 +34,7 @@ import java.util.Locale;
  *
  * GAMEPAD 1 (PLAY):
  *   Left / Right Stick  Field-Centric Drive & Rotate (Back/Guide = reset drive yaw)
- *   Left Trigger        Intake ON (while held)
+ *   Left Trigger        Intake ON at 70% (while held)
  *   Right Bumper (RB)   Toggle active turret Flywheel ON / OFF
  *   Right Trigger (RT)  Shoot 1 test ball
  *   Left Bumper (LB)    Switch turret being tuned (NECTAR <-> POLLEN)
@@ -42,6 +45,8 @@ import java.util.Locale;
  *   A Button            Save tuned (Hood, RPM) into nearest Shot Table row
  *   B Button            Reset live RPM & Hood tweaks back to Shot Table
  */
+@Disabled
+
 @TeleOp(name = "Shot Table Tuner", group = "Turret")
 public class ShotTableTunerTeleOp extends OpMode {
 
@@ -51,6 +56,7 @@ public class ShotTableTunerTeleOp extends OpMode {
     private static final float STICK_DEADZONE = 0.05f;
     private static final double RPM_STEP = 50.0;
     private static final double HOOD_STEP_DEG = 1.0;
+    private static final double INTAKE_POWER = 0.70;
 
     private static final double CAL_LOW_POWER = 0.50;
     private static final double CAL_HIGH_POWER = 0.85;
@@ -60,9 +66,11 @@ public class ShotTableTunerTeleOp extends OpMode {
     private enum CalState { IDLE, LOW_POWER, HIGH_POWER }
 
     private final TwoZoneSwerveDrive swerveDrive = new TwoZoneSwerveDrive();
-    private final Turret nectar = Turret.nectar();
+    private final ChassisAlignController alignController = new ChassisAlignController();
+    private final Turret nectar = Turret.stationaryNectar();
     private final Turret pollen = Turret.pollen();
     private final TurretAutoLogic feeder = new TurretAutoLogic();
+    private final LoopCacheHelper loopCache = new LoopCacheHelper();
     private DcMotor intakeMotor;
 
     private TagCamera turretCam;
@@ -100,9 +108,9 @@ public class ShotTableTunerTeleOp extends OpMode {
         turretCam = TagCamera.tryInit(hardwareMap, "turretHusky");
         preferPinpoint = (odometry != null);
 
-        nectar.init(hardwareMap, turretCam, turretCam);
-        pollen.init(hardwareMap, turretCam, null);
-        pollen.setMasterTurret(nectar);
+        pollen.init(hardwareMap, turretCam, turretCam); // turretHusky is mounted on Pollen
+        nectar.init(hardwareMap, turretCam, null);
+        nectar.setMasterTurret(pollen);
         nectar.setOdometry(odometry);
         pollen.setOdometry(odometry);
         nectar.setOdometryPrimary(preferPinpoint);
@@ -119,6 +127,7 @@ public class ShotTableTunerTeleOp extends OpMode {
             intakeMotor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         }
 
+        loopCache.init(hardwareMap);
         initTimer.reset();
         telemetry.addLine("Shot Table Tuner ready. X=BLUE, A=RED, D-Pad Up/Down=Hive 1/2.");
         telemetry.update();
@@ -126,6 +135,7 @@ public class ShotTableTunerTeleOp extends OpMode {
 
     @Override
     public void init_loop() {
+        loopCache.refresh();
         if (gamepad1.x) alliance = "blue";
         if (gamepad1.a) alliance = "red";
         if (gamepad1.b) {
@@ -142,9 +152,9 @@ public class ShotTableTunerTeleOp extends OpMode {
         telemetry.addData("Alliance", alliance == null ? "DEFAULT (" + DEFAULT_ALLIANCE.toUpperCase() + ")" : alliance.toUpperCase());
         telemetry.addData("Target Hive", "Hive " + targetHiveNumber + " (D-Pad Up/Down)");
         telemetry.addData("Turret Zero", Turret.hasAnySavedTurretZero()
-                ? "AUTO SAVED [B=Reset +90°]"
-                : String.format(Locale.US, "START +90° (N:%.0f° P:%.0f°)",
-                        nectar.getMeasuredTurretDeg(), pollen.getMeasuredTurretDeg()));
+                ? String.format(Locale.US, "AUTO SAVED [B=Reset %+.0f°]", pollen.turretStartAngleDeg)
+                : String.format(Locale.US, "START %+.0f° (N:%s P:%+.0f°)",
+                        pollen.turretStartAngleDeg, nectar.getTurretPanState(), pollen.getMeasuredTurretDeg()));
         telemetry.addData("Start Pose", PinpointOdometry.describeStartPose(activeAlliance));
         telemetry.addLine("Press PLAY when ready.");
         telemetry.update();
@@ -158,6 +168,8 @@ public class ShotTableTunerTeleOp extends OpMode {
         if (odometry != null) {
             odometry.applyTeleOpStartPose(alliance, targetHiveNumber, initTimer.seconds());
         }
+        nectar.setTargetHiveNumber(targetHiveNumber);
+        pollen.setTargetHiveNumber(targetHiveNumber);
         swerveDrive.enablePwm();
         swerveDrive.resetEncoders();
         if (!Turret.hasSavedTurretZero(nectar.getServoName())) {
@@ -167,32 +179,33 @@ public class ShotTableTunerTeleOp extends OpMode {
             pollen.resetTurretAtStartAngle(false);
         }
         if (odometry != null && odometry.isPoseValid()) {
-            swerveDrive.setFieldForwardHeadingDeg(90.0);
+            swerveDrive.setFieldForwardHeadingDeg(FieldConstants.getAllianceStationForwardHeadingDeg(alliance));
         } else {
             swerveDrive.resetYaw();
         }
 
         flywheelOn = false;
         calState = CalState.IDLE;
+        alignController.reset();
         resetTuningOffsets();
         snapshotButtons();
     }
 
     @Override
     public void loop() {
+        loopCache.refresh();
         if (odometry != null) {
             odometry.update();
         }
         if (gamepad1.back || gamepad1.guide) {
             swerveDrive.resetYaw();
         }
-        swerveDrive.move(
-                deadzone(gamepad1.left_stick_x),
-                deadzone(-gamepad1.left_stick_y),
-                deadzone(gamepad1.right_stick_x));
+        float strafeX = deadzone(gamepad1.left_stick_x);
+        float strafeY = deadzone(-gamepad1.left_stick_y);
+        float manualRotate = deadzone(gamepad1.right_stick_x);
 
         if (intakeMotor != null) {
-            intakeMotor.setPower(gamepad1.left_trigger > 0.3f ? 1.0 : 0.0);
+            intakeMotor.setPower(gamepad1.left_trigger > 0.3f ? INTAKE_POWER : 0.0);
         }
 
         handleButtons();
@@ -215,8 +228,23 @@ public class ShotTableTunerTeleOp extends OpMode {
             active.setFlywheelOn(flywheelOn || feeder.isBusy());
         }
 
-        nectar.update(alliance);
         pollen.update(alliance);
+        nectar.update(alliance);
+
+        boolean autoAlign = tuningNectar && calState == CalState.IDLE
+                && (gamepad1.right_trigger > 0.3f || feeder.isBusy())
+                && manualRotate == 0f;
+        float effectiveRotate;
+        if (autoAlign) {
+            boolean hasTarget = (nectar.isUsingOdometryFallback() && pinpointHealthy) || nectar.isTagVisible();
+            boolean translating = Math.hypot(strafeX, strafeY) > 0.08;
+            effectiveRotate = alignController.calculate(
+                    nectar.getAimErrorDeg(), hasTarget, translating, odometry, swerveDrive.getSpeedScale());
+        } else {
+            alignController.reset();
+            effectiveRotate = manualRotate;
+        }
+        swerveDrive.move(strafeX, strafeY, effectiveRotate);
 
         feeder.update(active.readyToShoot());
         updateTelemetry(active, pinpointHealthy);
@@ -276,8 +304,16 @@ public class ShotTableTunerTeleOp extends OpMode {
 
         if (dUp) rpmOffset += RPM_STEP;
         if (dDown) rpmOffset -= RPM_STEP;
-        if (dRight) hoodOffsetDeg += HOOD_STEP_DEG;
-        if (dLeft) hoodOffsetDeg -= HOOD_STEP_DEG;
+        if (dRight || dLeft) {
+            if (activeTurret().isFixedHood()) {
+                hoodOffsetDeg = 0.0;
+                statusBanner = String.format(Locale.US,
+                        "Nectar hood is FIXED (%.0f°) - tune RPM with D-Pad Up/Down.", activeTurret().hoodInitDeg);
+            } else {
+                if (dRight) hoodOffsetDeg += HOOD_STEP_DEG;
+                if (dLeft) hoodOffsetDeg -= HOOD_STEP_DEG;
+            }
+        }
         if (bPressed) {
             resetTuningOffsets();
             statusBanner = "Reset live RPM & Hood tweaks to Shot Table.";
@@ -320,7 +356,9 @@ public class ShotTableTunerTeleOp extends OpMode {
         double[] base = dist > 0
                 ? active.lookUpShot(dist)
                 : new double[]{active.shotTable[fallbackRowIdx][1], active.shotTable[fallbackRowIdx][2]};
-        double hood = Range.clip(base[0] + hoodOffsetDeg, active.hoodMinDeg, active.hoodMaxDeg);
+        double hood = active.isFixedHood()
+                ? Range.clip(active.hoodInitDeg, active.hoodMinDeg, active.hoodMaxDeg)
+                : Range.clip(base[0] + hoodOffsetDeg, active.hoodMinDeg, active.hoodMaxDeg);
         double rpm = Range.clip(base[1] + rpmOffset, 0.0, Turret.MOTOR_FREE_RPM);
         return new double[]{hood, rpm};
     }
@@ -478,15 +516,16 @@ public class ShotTableTunerTeleOp extends OpMode {
                 : String.format(Locale.US, "No Pose/Tag -> Using Row [%.0f in]", rowDist));
         telemetry.addData("Table Row [%.0f in]", "Hood %.1f° | %.0f RPM",
                 rowDist, active.shotTable[rowIdx][1], active.shotTable[rowIdx][2]);
-        telemetry.addData("Live Tweaks (DPad)", "RPM %+.0f | Hood %+.1f° | A=Save | B=Reset",
-                rpmOffset, hoodOffsetDeg);
+        telemetry.addData("Live Tweaks (DPad)", active.isFixedHood()
+                ? String.format(Locale.US, "RPM %+.0f | Hood FIXED | A=Save | B=Reset", rpmOffset)
+                : String.format(Locale.US, "RPM %+.0f | Hood %+.1f° | A=Save | B=Reset", rpmOffset, hoodOffsetDeg));
         telemetry.addData("Flywheel (RB/RT/X)", "%s | %.0f / %.0f RPM | Pwr:%.2f | flyKF=%.6f",
                 active.isFlywheelOn() ? "ON" : "OFF",
                 active.getCurrentRpm(), active.getTargetRpm(), active.getFlywheelPower(), active.flyKF);
-        telemetry.addData("Hood & Aim", "Hood %.1f° (%s) | Turret %.1f°->%.1f° [%s] | Ready: %s",
+        telemetry.addData("Hood & Aim", "Hood %.1f° (%s) | Turret %.1f°->%.1f° [%s Err:%+.1f°] | Ready: %s",
                 active.getTargetHoodDeg(), active.getHoodServoStatus(),
                 active.getTurretDeg(), active.getTargetTurretDeg(), active.getTurretPanState(),
-                active.readyToShoot());
+                active.getAimErrorDeg(), active.readyToShoot());
         if (pinpointHealthy) {
             telemetry.addData("Pose", "X: %.1f, Y: %.1f, H: %.1f°",
                     odometry.getX(), odometry.getY(), odometry.getHeadingDeg());

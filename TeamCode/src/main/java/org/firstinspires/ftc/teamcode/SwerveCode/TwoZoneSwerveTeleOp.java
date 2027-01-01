@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.SwerveCode;
 
+import com.qualcomm.robotcore.eventloop.opmode.Disabled;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
@@ -15,6 +16,7 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
  *   Back / Guide     Reset field-centric yaw
  *   Start            Re-zero pod steering encoders
  */
+
 @TeleOp(name = "Two-Zone Swerve TeleOp", group = "Two-Zone")
 public class TwoZoneSwerveTeleOp extends OpMode {
 
@@ -32,9 +34,22 @@ public class TwoZoneSwerveTeleOp extends OpMode {
     }
 
     @Override
+    public void init_loop() {
+        if (gamepad1.b) {
+            TwoZoneSwerveDrive.clearSavedPodZeros();
+            swerveDrive.resetEncoders();
+        }
+        telemetry.addData("Pod Zero", TwoZoneSwerveDrive.hasSavedPodZeros()
+                ? "AUTO SAVED [B=Reset Pods]"
+                : "MANUAL (Align Wheels Straight)");
+        telemetry.addLine("Two-Zone Swerve TeleOp Ready (Press PLAY)");
+        telemetry.update();
+    }
+
+    @Override
     public void start() {
         swerveDrive.enablePwm();
-        swerveDrive.resetEncoders();
+        swerveDrive.restoreSavedOrResetEncoders();
         swerveDrive.resetYaw();
         swerveDrive.resetMatchSpeed(
                 gamepad1.dpad_up, gamepad1.dpad_down, gamepad1.dpad_left, gamepad1.dpad_right);
@@ -46,6 +61,7 @@ public class TwoZoneSwerveTeleOp extends OpMode {
             swerveDrive.resetYaw();
         }
         if (gamepad1.start) {
+            TwoZoneSwerveDrive.clearSavedPodZeros();
             swerveDrive.resetEncoders();
         }
 
